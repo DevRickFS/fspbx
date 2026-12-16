@@ -257,7 +257,7 @@
                             </div>
                             <ul class="w-full space-y-2 sm:flex-1">
                                 <li v-for="row in directionRows" :key="row.key" class="flex items-center gap-2 text-sm">
-                                    <span class="h-2.5 w-2.5 shrink-0 rounded-full" :style="{ backgroundColor: DIRECTION_COLORS[row.key] ?? '#9ca3af' }"></span>
+                                    <span class="h-2.5 w-2.5 shrink-0 rounded-[3px]" :style="{ backgroundColor: DIRECTION_COLORS[row.key] ?? '#9ca3af' }"></span>
                                     <span class="min-w-0 flex-1 truncate text-gray-700">{{ directionLabel(row.key) }}</span>
                                     <span class="tabular-nums font-semibold text-gray-900">{{ formatNumber(row.total) }}</span>
                                     <span class="w-14 text-right tabular-nums text-gray-500">{{ formatPercent(row.percent) }}</span>
@@ -293,7 +293,7 @@
                                 <tbody class="divide-y divide-gray-100">
                                     <tr v-for="row in results" :key="row.key" class="hover:bg-gray-50">
                                         <td class="px-3 py-2 text-gray-900">
-                                            <span class="mr-2 inline-block h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: RESULT_COLORS[row.key] ?? '#9ca3af' }"></span>
+                                            <span class="mr-2 inline-block h-2.5 w-2.5 rounded-[3px]" :style="{ backgroundColor: RESULT_COLORS[row.key] ?? '#9ca3af' }"></span>
                                             {{ resultLabel(row.key) }}
                                         </td>
                                         <td class="px-3 py-2 text-right tabular-nums text-gray-900">{{ formatNumber(row.total) }}</td>
@@ -494,19 +494,19 @@ const props = defineProps({
 });
 
 const DIRECTION_COLORS = {
-    inbound: '#0891b2',
-    outbound: '#a5b4fc',
-    local: '#e879f9',
+    inbound: '#0284c7',
+    outbound: '#4f46e5',
+    local: '#d97706',
     unclassified: '#9ca3af',
 };
 
 const RESULT_COLORS = {
-    answered: '#10b981',
-    cancelled: '#94a3b8',
-    abandoned: '#ef4444',
-    not_answered: '#fb7185',
-    flow_closed: '#7c3aed',
-    technical_failure: '#f59e0b',
+    answered: '#0d9488',
+    cancelled: '#4f46e5',
+    abandoned: '#e11d48',
+    not_answered: '#d97706',
+    flow_closed: '#c026d3',
+    technical_failure: '#4d7c0f',
     other: '#9ca3af',
 };
 
@@ -530,12 +530,12 @@ const KPI_CARD_STYLES = {
 };
 
 const RESULT_CARD_STYLES = {
-    answered: { color: '#047857', icon: CheckCircleIcon },
-    cancelled: { color: '#475569', icon: NoSymbolIcon },
-    abandoned: { color: '#b91c1c', icon: PhoneXMarkIcon },
-    not_answered: { color: '#be123c', icon: ExclamationCircleIcon },
-    flow_closed: { color: '#6d28d9', icon: StopCircleIcon },
-    technical_failure: { color: '#b45309', icon: ExclamationTriangleIcon },
+    answered: { color: '#0f766e', icon: CheckCircleIcon },
+    cancelled: { color: '#4338ca', icon: NoSymbolIcon },
+    abandoned: { color: '#be123c', icon: PhoneXMarkIcon },
+    not_answered: { color: '#b45309', icon: ExclamationCircleIcon },
+    flow_closed: { color: '#a21caf', icon: StopCircleIcon },
+    technical_failure: { color: '#3f6212', icon: ExclamationTriangleIcon },
     other: { color: '#4b5563', icon: QuestionMarkCircleIcon },
 };
 
@@ -979,9 +979,34 @@ const timelineChartData = computed(() => {
             label: resultLabel(item.key),
             data: item.data ?? [],
             backgroundColor: RESULT_COLORS[item.key] ?? '#9ca3af',
+            borderColor: '#FFFFFF',
+            borderWidth: (context) => {
+                const value = Number(context.raw ?? 0);
+                if (value <= 0) {
+                    return 0;
+                }
+                const chart = context.chart;
+                const yScale = chart?.scales?.y;
+                if (!yScale) {
+                    return 0;
+                }
+                let base = 0;
+                const datasets = chart.data?.datasets ?? [];
+                for (let i = 0; i < (context.datasetIndex ?? 0); i += 1) {
+                    const other = datasets[i];
+                    if ((other.stack ?? 'default') === (context.dataset.stack ?? 'default')) {
+                        base += Number(other.data?.[context.dataIndex] ?? 0);
+                    }
+                }
+                const segmentHeight = Math.abs(
+                    yScale.getPixelForValue(base) - yScale.getPixelForValue(base + value),
+                );
+                return segmentHeight >= 6 ? { top: 2, right: 0, bottom: 0, left: 0 } : 0;
+            },
+            borderSkipped: false,
             stack: 'calls',
             borderRadius: 4,
-            maxBarThickness: 32,
+            maxBarThickness: 24,
         }));
 
     return {
@@ -1010,21 +1035,25 @@ const directionChartData = computed(() => {
                 data: rows.map((row) => row.total),
                 backgroundColor: rows.map((row) => DIRECTION_COLORS[row.key] ?? '#9ca3af'),
                 borderWidth: 0,
+                borderRadius: rows.length > 1 ? 8 : 0,
+                spacing: rows.length > 1 ? 3 : 0,
             },
         ],
     };
 });
 
 const chartTooltipBase = () => ({
-    backgroundColor: '#111827',
-    titleColor: '#FFFFFF',
-    bodyColor: '#F9FAFB',
-    footerColor: '#E5E7EB',
-    borderColor: '#111827',
+    backgroundColor: '#FFFFFF',
+    titleColor: '#111827',
+    bodyColor: '#374151',
+    footerColor: '#374151',
+    borderColor: '#E5E7EB',
+    borderWidth: 1,
     padding: 10,
-    cornerRadius: 6,
+    cornerRadius: 8,
     displayColors: true,
     usePointStyle: true,
+    pointStyle: 'rectRounded',
     boxWidth: 8,
     boxHeight: 8,
 });
@@ -1038,7 +1067,7 @@ const timelineChartOptions = computed(() => ({
             position: 'bottom',
             labels: {
                 usePointStyle: true,
-                pointStyle: 'circle',
+                pointStyle: 'rectRounded',
                 boxWidth: 8,
                 boxHeight: 8,
                 padding: 16,
@@ -1072,7 +1101,7 @@ const timelineChartOptions = computed(() => ({
         y: {
             stacked: true,
             beginAtZero: true,
-            grid: { color: '#E5E7EB', drawTicks: false },
+            grid: { color: '#F3F4F6', drawTicks: false },
             border: { display: false },
             ticks: {
                 precision: 0,
@@ -1087,7 +1116,7 @@ const timelineChartOptions = computed(() => ({
 const doughnutChartOptions = computed(() => ({
     responsive: true,
     maintainAspectRatio: false,
-    cutout: '70%',
+    cutout: '76%',
     plugins: {
         legend: { display: false },
         tooltip: {
