@@ -1055,6 +1055,185 @@ class CallDashboardServiceTest extends TestCase
         ], $reasons[CallResultClassifier::REASON_ANNOUNCEMENT]['destinations']);
     }
 
+    public function test_trends_hour_of_day_and_interval_averages_use_account_timezone_and_answered_only(): void
+    {
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-morning',
+            'direction' => 'inbound',
+            'billsec' => 100,
+            'start_epoch' => $this->epoch('2026-12-06 08:10:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'abandoned-morning',
+            'direction' => 'inbound',
+            'bridge_uuid' => null,
+            'billsec' => 0,
+            'status' => 'no_answer',
+            'hangup_cause' => 'ORIGINATOR_CANCEL',
+            'sip_hangup_disposition' => 'recv_cancel',
+            'missed_call' => true,
+            'start_epoch' => $this->epoch('2026-12-06 08:40:00'),
+            'end_epoch' => $this->epoch('2026-12-06 08:40:00') + 2,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-late',
+            'direction' => 'outbound',
+            'billsec' => 200,
+            'start_epoch' => $this->epoch('2026-12-06 09:15:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'not-answered-late',
+            'direction' => 'inbound',
+            'bridge_uuid' => null,
+            'billsec' => 0,
+            'status' => 'no_answer',
+            'ring_group_uuid' => '33333333-3333-4333-8333-333333333333',
+            'missed_call' => true,
+            'sip_hangup_disposition' => 'send_bye',
+            'hangup_cause' => 'NORMAL_CLEARING',
+            'start_epoch' => $this->epoch('2026-12-06 09:20:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'other-next-day',
+            'direction' => 'inbound',
+            'bridge_uuid' => null,
+            'billsec' => 0,
+            'status' => 'no_answer',
+            'hangup_cause' => 'NORMAL_CLEARING',
+            'missed_call' => false,
+            'start_epoch' => $this->epoch('2026-12-07 11:00:00'),
+        ]);
+        // Local 23:50 is already the next UTC day; the hour bucket must stay 23.
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-late-night',
+            'direction' => 'local',
+            'billsec' => 60,
+            'start_epoch' => $this->epoch('2026-12-08 23:50:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'other-domain',
+            'domain_uuid' => self::OTHER_DOMAIN,
+            'direction' => 'inbound',
+            'billsec' => 999,
+            'start_epoch' => $this->epoch('2026-12-06 08:05:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'outside-period',
+            'direction' => 'inbound',
+            'billsec' => 500,
+            'start_epoch' => $this->epoch('2026-12-20 08:05:00'),
+        ]);
+
+        $series = $this->service()->dashboard(self::DOMAIN, $this->range())['series'];
+
+        $this->assertSame('day', $series['granularity']);
+        $dailyBuckets = $series['buckets'];
+        $dailySeries = collect($series['series'])->keyBy('key');
+        $dayIndex = array_search('2026-12-06', $dailyBuckets, true);
+        $emptyDayIndex = array_search('2026-12-07', $dailyBuckets, true);
+        $lateNightDayIndex = array_search('2026-12-08', $dailyBuckets, true);
+        $this->assertSame(2, $dailySeries[CallResultClassifier::ANSWERED]['data'][$dayIndex]);
+        $this->assertSame(1, $dailySeries[CallResultClassifier::ABANDONED]['data'][$dayIndex]);
+        $this->assertSame(1, $dailySeries[CallResultClassifier::NOT_ANSWERED]['data'][$dayIndex]);
+        $this->assertSame(1, $dailySeries[CallResultClassifier::OTHER]['data'][$emptyDayIndex]);
+        $this->assertEqualsWithDelta(150.0, $series['avg_talk_seconds'][$dayIndex], 0.0001);
+        $this->assertNull($series['avg_talk_seconds'][$emptyDayIndex]);
+        $this->assertEqualsWithDelta(60.0, $series['avg_talk_seconds'][$lateNightDayIndex], 0.0001);
+
+        $hourly = $series['hour_of_day'];
+        $this->assertSame(range(8, 23), $hourly['buckets']);
+        $hourSeries = collect($hourly['series'])->keyBy('key');
+        $this->assertSame(1, $hourSeries[CallResultClassifier::ANSWERED]['data'][0]);
+        $this->assertSame(1, $hourSeries[CallResultClassifier::ABANDONED]['data'][0]);
+        $this->assertSame(1, $hourSeries[CallResultClassifier::ANSWERED]['data'][1]);
+        $this->assertSame(1, $hourSeries[CallResultClassifier::NOT_ANSWERED]['data'][1]);
+        $this->assertSame(1, $hourSeries[CallResultClassifier::OTHER]['data'][3]);
+        $lastIndex = array_search(23, $hourly['buckets'], true);
+        $this->assertSame(1, $hourSeries[CallResultClassifier::ANSWERED]['data'][$lastIndex]);
+        $this->assertEqualsWithDelta(100.0, $hourly['avg_talk_seconds'][0], 0.0001);
+        $this->assertEqualsWithDelta(200.0, $hourly['avg_talk_seconds'][1], 0.0001);
+        $this->assertNull($hourly['avg_talk_seconds'][2]);
+        $this->assertNull($hourly['avg_talk_seconds'][3]);
+        $this->assertEqualsWithDelta(60.0, $hourly['avg_talk_seconds'][$lastIndex], 0.0001);
+        $this->assertSame(6, array_sum(array_merge(...array_column($hourly['series'], 'data'))));
+    }
+
+    public function test_trends_respect_filters_and_self_scope(): void
+    {
+        $ownExtension = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        $otherExtension = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        DB::table('v_extensions')->insert([
+            ['extension_uuid' => $ownExtension, 'domain_uuid' => self::DOMAIN, 'extension' => '100', 'effective_caller_id_name' => 'Alice'],
+            ['extension_uuid' => $otherExtension, 'domain_uuid' => self::DOMAIN, 'extension' => '200', 'effective_caller_id_name' => 'Bob'],
+        ]);
+
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'own-inbound',
+            'direction' => 'inbound',
+            'extension_uuid' => $ownExtension,
+            'billsec' => 60,
+            'start_epoch' => $this->epoch('2026-12-06 08:05:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'other-outbound',
+            'direction' => 'outbound',
+            'extension_uuid' => $otherExtension,
+            'billsec' => 180,
+            'start_epoch' => $this->epoch('2026-12-06 08:10:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'own-other',
+            'direction' => 'inbound',
+            'extension_uuid' => $ownExtension,
+            'bridge_uuid' => null,
+            'billsec' => 0,
+            'status' => 'no_answer',
+            'hangup_cause' => 'NORMAL_CLEARING',
+            'missed_call' => false,
+            'start_epoch' => $this->epoch('2026-12-06 09:00:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'foreign-domain',
+            'domain_uuid' => self::OTHER_DOMAIN,
+            'direction' => 'inbound',
+            'extension_uuid' => $ownExtension,
+            'billsec' => 900,
+            'start_epoch' => $this->epoch('2026-12-06 08:15:00'),
+        ]);
+
+        $service = $this->service();
+        $all = $service->dashboard(self::DOMAIN, $this->range())['series'];
+        $this->assertSame([8, 9], $all['hour_of_day']['buckets']);
+        $this->assertEqualsWithDelta(120.0, $all['hour_of_day']['avg_talk_seconds'][0], 0.0001);
+        $this->assertNull($all['hour_of_day']['avg_talk_seconds'][1]);
+        $allAnswered = collect($all['hour_of_day']['series'])->firstWhere('key', CallResultClassifier::ANSWERED);
+        $this->assertSame([2, 0], $allAnswered['data']);
+
+        $inbound = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'inbound']))['series'];
+        $inboundAnswered = collect($inbound['hour_of_day']['series'])->firstWhere('key', CallResultClassifier::ANSWERED);
+        $this->assertSame([1, 0], $inboundAnswered['data']);
+        $this->assertEqualsWithDelta(60.0, $inbound['hour_of_day']['avg_talk_seconds'][0], 0.0001);
+
+        $answeredOnly = $service->dashboard(self::DOMAIN, $this->range([
+            'result' => CallResultClassifier::ANSWERED,
+        ]))['series'];
+        $this->assertSame([8], $answeredOnly['hour_of_day']['buckets']);
+        $this->assertEqualsWithDelta(120.0, $answeredOnly['hour_of_day']['avg_talk_seconds'][0], 0.0001);
+        $this->assertEqualsWithDelta(120.0, $answeredOnly['avg_talk_seconds'][1], 0.0001);
+
+        $this->grant(['call_dashboard_view', 'xml_cdr_view_self_records']);
+        $user = new User();
+        $user->extension_uuid = $ownExtension;
+        auth()->setUser($user);
+
+        $self = $service->dashboard(self::DOMAIN, $this->range(['extension_uuid' => $otherExtension]))['series'];
+        $selfAnswered = collect($self['hour_of_day']['series'])->firstWhere('key', CallResultClassifier::ANSWERED);
+        $selfOther = collect($self['hour_of_day']['series'])->firstWhere('key', CallResultClassifier::OTHER);
+        $this->assertSame([1, 0], $selfAnswered['data']);
+        $this->assertSame([0, 1], $selfOther['data']);
+        $this->assertEqualsWithDelta(60.0, $self['hour_of_day']['avg_talk_seconds'][0], 0.0001);
+    }
+
     private function service(): CallDashboardService
     {
         return app(CallDashboardService::class);

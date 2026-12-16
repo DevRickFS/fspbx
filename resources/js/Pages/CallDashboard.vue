@@ -202,34 +202,66 @@
                     </div>
                 </section>
 
-                <section class="mb-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                    <PanelHeader
-                        class="mb-4"
-                        :icon="ChartBarIcon"
-                        :title="$t('Calls over time')"
-                        color="#047857"
-                        background="#d1fae5"
-                    >
-                        <span v-if="loaded && period" class="text-xs text-gray-500">{{ periodLabel }}</span>
-                    </PanelHeader>
-                    <div v-if="loading" class="flex h-72 items-center justify-center text-sm text-gray-500">
-                        {{ $t('Loading...') }}
+                <section class="mb-6">
+                    <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+                        <h2 class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                            <ArrowTrendingUpIcon class="h-4 w-4" aria-hidden="true" />
+                            <span>{{ $t('Trends') }}</span>
+                        </h2>
+                        <div class="inline-flex rounded-md shadow-sm ring-1 ring-inset ring-gray-300" role="group" :aria-label="$t('Trends')">
+                            <button
+                                type="button"
+                                :aria-pressed="trendMode === 'hour_of_day'"
+                                :class="trendMode === 'hour_of_day' ? 'bg-indigo-600 text-white hover:bg-indigo-500' : 'bg-white text-gray-700 hover:bg-gray-50'"
+                                class="-ml-px inline-flex items-center px-3 py-1.5 text-xs font-semibold first:ml-0 first:rounded-l-md last:rounded-r-md"
+                                @click="trendMode = 'hour_of_day'"
+                            >
+                                {{ $t('Hour of day') }}
+                            </button>
+                            <button
+                                type="button"
+                                :aria-pressed="trendMode === 'date'"
+                                :class="trendMode === 'date' ? 'bg-indigo-600 text-white hover:bg-indigo-500' : 'bg-white text-gray-700 hover:bg-gray-50'"
+                                class="-ml-px inline-flex items-center border-l border-gray-300 px-3 py-1.5 text-xs font-semibold first:ml-0 first:rounded-l-md last:rounded-r-md"
+                                @click="trendMode = 'date'"
+                            >
+                                {{ $t('By date') }}
+                            </button>
+                        </div>
                     </div>
-                    <div v-else-if="!hasCalls" class="flex h-72 items-center justify-center text-sm text-gray-500">
-                        {{ $t('No calls found for this period.') }}
-                    </div>
-                    <template v-else>
-                        <div class="mb-4">
-                            <p class="text-3xl font-bold leading-none tabular-nums" style="color: #047857">{{ formatNumber(timelineSummary.total) }}</p>
-                            <div class="mt-3 space-y-0.5 text-xs text-gray-500">
-                                <p>{{ timelineSummary.averageLine }}</p>
-                                <p v-if="timelineSummary.peakLine">{{ timelineSummary.peakLine }}</p>
+                    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                        <section class="min-w-0 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
+                            <div class="mb-4 border-b border-gray-100 pb-4">
+                                <h3 class="text-base font-semibold text-gray-900">{{ $t('Call Volume') }}</h3>
+                                <p class="mt-1 text-xs text-gray-500">{{ $t('Answered, abandoned, not answered and other calls') }}</p>
                             </div>
-                        </div>
-                        <div class="h-72">
-                            <Bar :data="timelineChartData" :options="timelineChartOptions" />
-                        </div>
-                    </template>
+                            <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-gray-500">
+                                {{ $t('Loading...') }}
+                            </div>
+                            <div v-else-if="!hasCalls" class="flex h-64 items-center justify-center text-sm text-gray-500">
+                                {{ $t('No calls found for this period.') }}
+                            </div>
+                            <div v-else class="h-64">
+                                <Bar :data="volumeChartData" :options="volumeChartOptions" />
+                            </div>
+                        </section>
+
+                        <section class="min-w-0 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
+                            <div class="mb-4 border-b border-gray-100 pb-4">
+                                <h3 class="text-base font-semibold text-gray-900">{{ $t('Average Call Duration') }}</h3>
+                                <p class="mt-1 text-xs text-gray-500">{{ $t('Mean talk time of answered calls') }}</p>
+                            </div>
+                            <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-gray-500">
+                                {{ $t('Loading...') }}
+                            </div>
+                            <div v-else-if="!hasCalls" class="flex h-64 items-center justify-center text-sm text-gray-500">
+                                {{ $t('No calls found for this period.') }}
+                            </div>
+                            <div v-else class="h-64">
+                                <Line :data="durationChartData" :options="durationChartOptions" />
+                            </div>
+                        </section>
+                    </div>
                 </section>
 
                 <div class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -418,18 +450,22 @@ import axios from 'axios';
 import moment from 'moment-timezone';
 import Multiselect from 'vue-multiselect';
 import 'vue-multiselect/dist/vue-multiselect.css';
-import { Bar, Doughnut } from 'vue-chartjs';
+import { Bar, Doughnut, Line } from 'vue-chartjs';
 import {
     ArcElement,
     BarElement,
     CategoryScale,
     Chart as ChartJS,
+    Filler,
     Legend,
     LinearScale,
+    LineElement,
+    PointElement,
     Tooltip,
 } from 'chart.js';
 import {
     ArrowsRightLeftIcon,
+    ArrowTrendingUpIcon,
     ChartBarIcon,
     ChartPieIcon,
     ChatBubbleLeftRightIcon,
@@ -453,7 +489,7 @@ import MainLayout from '../Layouts/MainLayout.vue';
 import DatePicker from './components/general/DatePicker.vue';
 import Notification from './components/notifications/Notification.vue';
 
-ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
+ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, LineElement, PointElement, Filler, Tooltip, Legend);
 
 const PanelHeader = defineComponent({
     name: 'PanelHeader',
@@ -645,7 +681,13 @@ const emptyDashboard = () => ({
     other_reasons: [],
     directions: [],
     statuses: [],
-    series: { granularity: 'day', buckets: [], series: [] },
+    series: {
+        granularity: 'day',
+        buckets: [],
+        series: [],
+        avg_talk_seconds: [],
+        hour_of_day: { buckets: [], series: [], avg_talk_seconds: [] },
+    },
     rankings: { queues: [], ring_groups: [], extensions: [] },
 });
 
@@ -660,7 +702,7 @@ const filterData = ref({
 
 const dashboard = ref(emptyDashboard());
 const loading = ref(true);
-const loaded = ref(false);
+const trendMode = ref('hour_of_day');
 
 const notificationShow = ref(false);
 const notificationType = ref(null);
@@ -695,7 +737,6 @@ const kpis = computed(() => dashboard.value.kpis);
 const results = computed(() => dashboard.value.results ?? []);
 const otherReasons = computed(() => dashboard.value.other_reasons ?? []);
 const statuses = computed(() => dashboard.value.statuses ?? []);
-const period = computed(() => dashboard.value.period);
 const hasCalls = computed(() => Number(kpis.value.total) > 0);
 
 const hasValue = (value) => value !== null && value !== undefined;
@@ -845,19 +886,6 @@ const formatBucketLabel = (bucket, hourly) => {
     }).format(date);
 };
 
-const formatMomentDate = (value) => {
-    const locale = activeLocale();
-    if (locale.toLowerCase() === 'pt-br') {
-        return value.format('DD/MM/YYYY');
-    }
-
-    return new Intl.DateTimeFormat(locale, {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-    }).format(value.toDate());
-};
-
 const datePickerFormat = computed(() => {
     const locale = activeLocale();
     if (locale.toLowerCase() === 'pt-br') {
@@ -874,13 +902,6 @@ const datePickerFormat = computed(() => {
     const ordered = parts.filter((part) => tokens[part.type]).map((part) => tokens[part.type]);
 
     return ordered.length > 0 ? ordered.join(separator) : 'MM/dd/yyyy';
-});
-
-const periodLabel = computed(() => {
-    if (!period.value) return '';
-    const start = moment.utc(period.value.start).tz(props.timezone);
-    const end = moment.utc(period.value.end).tz(props.timezone);
-    return `${formatMomentDate(start)} – ${formatMomentDate(end)}`;
 });
 
 const directionLabel = (key) => {
@@ -931,87 +952,127 @@ const formatMinutes = (value) => {
     if (value === null || value === undefined) return '—';
     return `${formatDecimal(value)} min`;
 };
-const formatAverage = (value) => new Intl.NumberFormat(activeLocale(), {
-    maximumFractionDigits: 1,
-}).format(Number(value ?? 0));
+const VOLUME_GROUPS = [
+    {
+        key: 'answered',
+        keys: ['answered'],
+        color: '#0d9488',
+        label: () => resultLabel('answered'),
+    },
+    {
+        key: 'abandoned',
+        keys: ['abandoned'],
+        color: '#e11d48',
+        label: () => resultLabel('abandoned'),
+    },
+    {
+        key: 'not_answered',
+        keys: ['not_answered'],
+        color: '#d97706',
+        label: () => resultLabel('not_answered'),
+    },
+    {
+        key: 'other',
+        keys: ['cancelled', 'flow_closed', 'technical_failure', 'other'],
+        color: '#9ca3af',
+        label: () => trans('Other calls'),
+    },
+];
 
-const timelineBuckets = computed(() => dashboard.value.series?.buckets ?? []);
-const timelineSeries = computed(() => dashboard.value.series?.series ?? []);
-const timelineHourly = computed(() => dashboard.value.series?.granularity === 'hour');
+const formatHourLabel = (hour) => {
+    const locale = activeLocale();
+    const value = Number(hour);
+    if (locale.toLowerCase().startsWith('pt')) {
+        return `${value}h`;
+    }
 
-const timelineBucketTotals = computed(() => timelineBuckets.value.map((_, index) => (
-    timelineSeries.value.reduce((sum, item) => sum + Number(item.data?.[index] ?? 0), 0)
-)));
+    const date = new Date(2024, 0, 1, value, 0, 0);
+    return new Intl.DateTimeFormat(locale, { hour: 'numeric', hour12: true }).format(date);
+};
 
-const timelineSummary = computed(() => {
-    const totals = timelineBucketTotals.value;
-    const total = totals.reduce((sum, value) => sum + value, 0);
-    const averageText = formatAverage(totals.length > 0 ? total / totals.length : 0);
-    const averageLine = timelineHourly.value
-        ? trans('Average: :value per hour', { value: averageText })
-        : trans('Average: :value per day', { value: averageText });
-
-    let peakIndex = -1;
-    let peakTotal = 0;
-    totals.forEach((value, index) => {
-        if (value > peakTotal) {
-            peakTotal = value;
-            peakIndex = index;
-        }
-    });
-
-    const peakLine = peakIndex >= 0
-        ? trans('Peak: :period (:total)', {
-            period: formatBucketLabel(timelineBuckets.value[peakIndex], timelineHourly.value),
-            total: formatNumber(peakTotal),
-        })
-        : '';
-
-    return { total, averageLine, peakLine };
-});
-
-const timelineChartData = computed(() => {
-    const buckets = timelineBuckets.value;
-    const hourly = timelineHourly.value;
-    const datasets = timelineSeries.value
-        .filter((item) => (item.data ?? []).reduce((sum, value) => sum + Number(value ?? 0), 0) > 0)
-        .map((item) => ({
-            label: resultLabel(item.key),
-            data: item.data ?? [],
-            backgroundColor: RESULT_COLORS[item.key] ?? '#9ca3af',
-            borderColor: '#FFFFFF',
-            borderWidth: (context) => {
-                const value = Number(context.raw ?? 0);
-                if (value <= 0) {
-                    return 0;
-                }
-                const chart = context.chart;
-                const yScale = chart?.scales?.y;
-                if (!yScale) {
-                    return 0;
-                }
-                let base = 0;
-                const datasets = chart.data?.datasets ?? [];
-                for (let i = 0; i < (context.datasetIndex ?? 0); i += 1) {
-                    const other = datasets[i];
-                    if ((other.stack ?? 'default') === (context.dataset.stack ?? 'default')) {
-                        base += Number(other.data?.[context.dataIndex] ?? 0);
-                    }
-                }
-                const segmentHeight = Math.abs(
-                    yScale.getPixelForValue(base) - yScale.getPixelForValue(base + value),
-                );
-                return segmentHeight >= 6 ? { top: 2, right: 0, bottom: 0, left: 0 } : 0;
-            },
-            borderSkipped: false,
-            stack: 'calls',
-            borderRadius: 4,
-            maxBarThickness: 24,
-        }));
+const trendSource = computed(() => {
+    const series = dashboard.value.series ?? {};
+    if (trendMode.value === 'hour_of_day') {
+        const hourly = series.hour_of_day ?? {};
+        return {
+            hourOfDay: true,
+            hourlyBuckets: false,
+            buckets: hourly.buckets ?? [],
+            series: hourly.series ?? [],
+            averages: hourly.avg_talk_seconds ?? [],
+        };
+    }
 
     return {
-        labels: buckets.map((bucket) => formatBucketLabel(bucket, hourly)),
-        datasets,
+        hourOfDay: false,
+        hourlyBuckets: series.granularity === 'hour',
+        buckets: series.buckets ?? [],
+        series: series.series ?? [],
+        averages: series.avg_talk_seconds ?? [],
+    };
+});
+
+const trendLabels = computed(() => trendSource.value.buckets.map((bucket) => (
+    trendSource.value.hourOfDay
+        ? formatHourLabel(bucket)
+        : formatBucketLabel(bucket, trendSource.value.hourlyBuckets)
+)));
+
+const trendXAxisTitle = computed(() => (
+    trendSource.value.hourOfDay ? trans('Hour of the Day') : trans('Date')
+));
+
+const volumeChartData = computed(() => {
+    const source = trendSource.value;
+    const seriesByKey = new Map(source.series.map((item) => [item.key, item.data ?? []]));
+    const length = source.buckets.length;
+
+    return {
+        labels: trendLabels.value,
+        datasets: VOLUME_GROUPS.map((group) => ({
+            label: group.label(),
+            data: Array.from({ length }, (_, index) => group.keys.reduce(
+                (sum, key) => sum + Number(seriesByKey.get(key)?.[index] ?? 0),
+                0,
+            )),
+            backgroundColor: hexToRgba(group.color, 0.35),
+            borderColor: group.color,
+            borderWidth: 1,
+            borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 },
+            borderSkipped: false,
+            maxBarThickness: 10,
+            categoryPercentage: 0.8,
+            barPercentage: 0.85,
+        })),
+    };
+});
+
+const durationChartData = computed(() => {
+    const source = trendSource.value;
+    const values = source.buckets.map((_, index) => {
+        const value = source.averages?.[index];
+        return value === null || value === undefined ? null : Number(value);
+    });
+
+    return {
+        labels: trendLabels.value,
+        datasets: [
+            {
+                label: trans('Average Call Duration'),
+                data: values,
+                borderColor: '#4f46e5',
+                backgroundColor: hexToRgba('#4f46e5', 0.1),
+                fill: true,
+                tension: 0.35,
+                spanGaps: false,
+                borderWidth: 2,
+                pointRadius: 3,
+                pointHoverRadius: 4,
+                pointBackgroundColor: '#4f46e5',
+                pointBorderColor: '#ffffff',
+                pointBorderWidth: 1.5,
+            },
+        ],
     };
 });
 
@@ -1058,19 +1119,37 @@ const chartTooltipBase = () => ({
     boxHeight: 8,
 });
 
-const timelineChartOptions = computed(() => ({
+const trendXScale = computed(() => ({
+    grid: { display: false },
+    border: { display: false },
+    title: {
+        display: true,
+        text: trendXAxisTitle.value,
+        color: '#6B7280',
+        font: { family: 'Nunito, sans-serif', size: 12 },
+    },
+    ticks: {
+        color: '#6B7280',
+        maxRotation: 0,
+        autoSkip: true,
+        font: { family: 'Nunito, sans-serif', size: 12 },
+    },
+}));
+
+const volumeChartOptions = computed(() => ({
     responsive: true,
     maintainAspectRatio: false,
     interaction: { mode: 'index', intersect: false },
     plugins: {
         legend: {
-            position: 'bottom',
+            position: 'top',
+            align: 'end',
             labels: {
                 usePointStyle: true,
-                pointStyle: 'rectRounded',
+                pointStyle: 'circle',
                 boxWidth: 8,
                 boxHeight: 8,
-                padding: 16,
+                padding: 14,
                 color: '#6B7280',
                 font: { family: 'Nunito, sans-serif', size: 12 },
             },
@@ -1087,24 +1166,44 @@ const timelineChartOptions = computed(() => ({
         },
     },
     scales: {
-        x: {
-            stacked: true,
-            grid: { display: false },
-            border: { display: false },
-            ticks: {
-                color: '#6B7280',
-                maxRotation: 0,
-                autoSkip: true,
-                font: { family: 'Nunito, sans-serif', size: 12 },
-            },
-        },
+        x: trendXScale.value,
         y: {
-            stacked: true,
             beginAtZero: true,
             grid: { color: '#F3F4F6', drawTicks: false },
             border: { display: false },
             ticks: {
                 precision: 0,
+                color: '#6B7280',
+                padding: 8,
+                font: { family: 'Nunito, sans-serif', size: 12 },
+            },
+        },
+    },
+}));
+
+const durationChartOptions = computed(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            ...chartTooltipBase(),
+            filter: (item) => item.parsed?.y !== null && item.parsed?.y !== undefined,
+            callbacks: {
+                label: (context) => `${context.dataset.label}: ${formatDuration(context.parsed.y)}`,
+            },
+        },
+    },
+    scales: {
+        x: trendXScale.value,
+        y: {
+            beginAtZero: true,
+            grid: { color: '#F3F4F6', drawTicks: false },
+            border: { display: false },
+            ticks: {
+                precision: 0,
+                callback: (value) => formatDuration(value),
                 color: '#6B7280',
                 padding: 8,
                 font: { family: 'Nunito, sans-serif', size: 12 },
@@ -1176,7 +1275,6 @@ const fetchData = () => {
         .get(props.routes.data_route, { params: { filter: buildFilterPayload() } })
         .then((response) => {
             dashboard.value = response.data;
-            loaded.value = true;
         })
         .catch(handleErrorResponse)
         .finally(() => {
