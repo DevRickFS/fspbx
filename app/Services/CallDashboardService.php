@@ -110,6 +110,7 @@ class CallDashboardService
             $timezone,
             ($endEpoch - $startEpoch) <= 48 * 3600
         );
+        $otherReasons = $this->otherReasons($this->filteredQuery($filter, $context), $domainUuid);
 
         return [
             'period' => [
@@ -130,6 +131,7 @@ class CallDashboardService
                 'unique_calls' => $uniqueCalls,
             ],
             'results' => $summary['results'],
+            'other_reasons' => $otherReasons,
             'directions' => $directions,
             'statuses' => $statuses,
             'series' => $series,
@@ -263,6 +265,173 @@ class CallDashboardService
         }
 
         return $query;
+    }
+
+    private function otherReasons(Builder $query, string $domainUuid): array
+    {
+        $resultSql = CallResultClassifier::sql();
+        $reasonSql = CallResultClassifier::reasonSql();
+        $announcementArgSql = "CASE WHEN ({$reasonSql}) = '".CallResultClassifier::REASON_ANNOUNCEMENT."'"
+            ." AND v_xml_cdr.last_app = 'lua' AND v_xml_cdr.last_arg LIKE 'streamfile.lua %'"
+            .' THEN v_xml_cdr.last_arg ELSE NULL END';
+
+        $rows = $query
+            ->whereRaw("({$resultSql}) = ?", [CallResultClassifier::OTHER])
+            ->selectRaw("({$reasonSql}) AS reason_key")
+            ->selectRaw("{$announcementArgSql} AS announcement_arg")
+            ->selectRaw('v_xml_cdr.destination_number AS destination_number')
+            ->selectRaw('COUNT(*) AS total')
+            ->selectRaw('COALESCE(SUM(v_xml_cdr.billsec), 0) AS billsec_sum')
+            ->groupByRaw('1, 2, 3')
+            ->get();
+
+        $reasonTotals = [];
+        $reasonBillsec = [];
+        $destinations = [];
+        $numbers = [];
+
+        foreach ($rows as $row) {
+            $reasonKey = (string) $row->reason_key;
+            if (! in_array($reasonKey, CallResultClassifier::REASONS, true)) {
+                continue;
+            }
+
+            $count = (int) $row->total;
+            $reasonTotals[$reasonKey] = ($reasonTotals[$reasonKey] ?? 0) + $count;
+            $reasonBillsec[$reasonKey] = ($reasonBillsec[$reasonKey] ?? 0.0) + (float) $row->billsec_sum;
+
+            [$destKey, $meta] = $this->destinationIdentity(
+                $reasonKey,
+                $row->announcement_arg !== null ? (string) $row->announcement_arg : null,
+                $row->destination_number !== null ? (string) $row->destination_number : null
+            );
+            if (! isset($destinations[$reasonKey][$destKey])) {
+                $destinations[$reasonKey][$destKey] = ['meta' => $meta, 'total' => 0];
+            }
+            $destinations[$reasonKey][$destKey]['total'] += $count;
+            if ($meta['kind'] === 'number') {
+                $numbers[$meta['value']] = true;
+            }
+        }
+
+        $numberLabels = $this->destinationNames(array_keys($numbers), $domainUuid);
+        $totalOther = array_sum($reasonTotals);
+
+        $reasons = [];
+        foreach (CallResultClassifier::REASONS as $index => $reasonKey) {
+            $total = $reasonTotals[$reasonKey] ?? 0;
+            if ($total <= 0) {
+                continue;
+            }
+
+            $labels = [];
+            foreach ($destinations[$reasonKey] ?? [] as $entry) {
+                $meta = $entry['meta'];
+                $label = $meta['kind'] === 'number'
+                    ? ($numberLabels[$meta['value']] ?? $meta['value'])
+                    : $meta['value'];
+                $labels[$label] = ($labels[$label] ?? 0) + $entry['total'];
+            }
+
+            $destinationRows = [];
+            foreach ($labels as $label => $destinationTotal) {
+                $destinationRows[] = ['label' => (string) $label, 'total' => (int) $destinationTotal];
+            }
+            usort($destinationRows, fn ($a, $b) => $b['total'] <=> $a['total'] ?: strcmp($a['label'], $b['label']));
+
+            $reasons[] = [
+                'key' => $reasonKey,
+                'total' => $total,
+                'percent' => $totalOther > 0 ? round($total / $totalOther, 4) : null,
+                'minutes' => round(($reasonBillsec[$reasonKey] ?? 0.0) / 60, 1),
+                'destinations' => array_slice($destinationRows, 0, 3),
+                '_order' => $index,
+            ];
+        }
+
+        usort($reasons, fn ($a, $b) => $b['total'] <=> $a['total'] ?: $a['_order'] <=> $b['_order']);
+        foreach ($reasons as &$reason) {
+            unset($reason['_order']);
+        }
+        unset($reason);
+
+        return $reasons;
+    }
+
+    /**
+     * @return array{0: string, 1: array{kind: string, value: string}}
+     */
+    private function destinationIdentity(string $reasonKey, ?string $announcementArg, ?string $destinationNumber): array
+    {
+        if ($reasonKey === CallResultClassifier::REASON_ANNOUNCEMENT && $announcementArg !== null) {
+            $argument = trim(substr($announcementArg, strlen('streamfile.lua')));
+            $file = preg_split('/\s+/', $argument)[0] ?? '';
+            $filename = basename($file);
+            if ($filename !== '') {
+                return ['label:'.$filename, ['kind' => 'label', 'value' => $filename]];
+            }
+        }
+
+        $number = trim((string) ($destinationNumber ?? ''));
+        if ($number === '') {
+            $label = __('Unknown');
+
+            return ['label:'.$label, ['kind' => 'label', 'value' => $label]];
+        }
+
+        if (mb_strlen($number) > 6) {
+            $label = __('External number');
+
+            return ['label:'.$label, ['kind' => 'label', 'value' => $label]];
+        }
+
+        return ['number:'.$number, ['kind' => 'number', 'value' => $number]];
+    }
+
+    /**
+     * @param  array<int, string>  $numbers
+     * @return array<string, string>
+     */
+    private function destinationNames(array $numbers, string $domainUuid): array
+    {
+        if ($numbers === []) {
+            return [];
+        }
+
+        $names = [];
+        $sources = [
+            ['v_extensions', 'extension', 'effective_caller_id_name'],
+            ['v_ring_groups', 'ring_group_extension', 'ring_group_name'],
+            ['v_ivr_menus', 'ivr_menu_extension', 'ivr_menu_name'],
+            ['v_dialplans', 'dialplan_number', 'dialplan_name'],
+        ];
+
+        foreach ($sources as [$table, $numberColumn, $nameColumn]) {
+            $rows = DB::table($table)
+                ->where('domain_uuid', $domainUuid)
+                ->whereIn($numberColumn, $numbers)
+                ->get([$numberColumn, $nameColumn]);
+
+            foreach ($rows as $row) {
+                $number = trim((string) ($row->{$numberColumn} ?? ''));
+                $name = trim((string) ($row->{$nameColumn} ?? ''));
+                if ($number === '' || $name === '') {
+                    continue;
+                }
+                $names[$number][$name] = true;
+            }
+        }
+
+        $labels = [];
+        foreach ($numbers as $number) {
+            $number = (string) $number;
+            $uniqueNames = array_keys($names[$number] ?? []);
+            $labels[$number] = count($uniqueNames) === 1
+                ? $this->formatNumberedLabel($number, $uniqueNames[0])
+                : $number;
+        }
+
+        return $labels;
     }
 
     private function uuidExistsForDomain(string $table, string $column, string $uuid, string $domainUuid): bool

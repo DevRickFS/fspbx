@@ -60,6 +60,9 @@ class CallDashboardServiceTest extends TestCase
             $table->string('originating_leg_uuid')->nullable();
             $table->string('cc_member_session_uuid')->nullable();
             $table->string('cc_callback_attempt_uuid')->nullable();
+            $table->string('last_app')->nullable();
+            $table->string('last_arg')->nullable();
+            $table->string('destination_number')->nullable();
         });
         Schema::create('v_call_center_queues', function (Blueprint $table) {
             $table->string('call_center_queue_uuid');
@@ -78,6 +81,16 @@ class CallDashboardServiceTest extends TestCase
             $table->string('domain_uuid');
             $table->string('extension')->nullable();
             $table->string('effective_caller_id_name')->nullable();
+        });
+        Schema::create('v_ivr_menus', function (Blueprint $table) {
+            $table->string('domain_uuid');
+            $table->string('ivr_menu_extension')->nullable();
+            $table->string('ivr_menu_name')->nullable();
+        });
+        Schema::create('v_dialplans', function (Blueprint $table) {
+            $table->string('domain_uuid');
+            $table->string('dialplan_number')->nullable();
+            $table->string('dialplan_name')->nullable();
         });
 
         session(['domain_uuid' => self::DOMAIN, 'permissions' => []]);
@@ -763,6 +776,223 @@ class CallDashboardServiceTest extends TestCase
         $this->assertSame('2026-12-10 03:00:00', $start->format('Y-m-d H:i:s'));
         $this->assertSame('2026-12-17 02:59:59', $end->format('Y-m-d H:i:s'));
         $this->assertSame('UTC', $start->getTimezone()->getName());
+    }
+
+    public function test_other_reasons_classify_rules_precedence_and_sum_to_other(): void
+    {
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $base = [
+            'bridge_uuid' => null,
+            'billsec' => 0,
+            'status' => 'no_answer',
+            'hangup_cause' => 'NORMAL_CLEARING',
+            'sip_hangup_disposition' => null,
+            'missed_call' => false,
+            'start_epoch' => $at,
+        ];
+        $insert = function (string $uuid, array $overrides) use ($base) {
+            $this->insertCdr(array_merge($base, ['xml_cdr_uuid' => $uuid], $overrides));
+        };
+
+        $insert('ivr-one', ['last_app' => 'ivr', 'sip_hangup_disposition' => 'recv_bye']);
+        $insert('ivr-beats-busy', ['last_app' => 'ivr', 'sip_hangup_disposition' => 'recv_bye', 'hangup_cause' => 'USER_BUSY']);
+        $insert('ivr-sleep', ['last_app' => 'sleep', 'sip_hangup_disposition' => 'recv_bye']);
+
+        $insert('announcement-stream', ['last_app' => 'lua', 'last_arg' => 'streamfile.lua promo.wav']);
+        $insert('announcement-playback', ['last_app' => 'playback']);
+        $insert('announcement-beats-busy', ['last_app' => 'lua', 'last_arg' => 'streamfile.lua promo.wav', 'hangup_cause' => 'USER_BUSY']);
+
+        $insert('voicemail-one', ['last_app' => 'lua', 'last_arg' => 'app.lua voicemail 101']);
+        $insert('voicemail-beats-busy', ['last_app' => 'lua', 'last_arg' => 'app.lua voicemail 101', 'hangup_cause' => 'USER_BUSY']);
+
+        $insert('pickup-one', ['last_app' => 'lua', 'last_arg' => 'intercept.lua 101']);
+        $insert('pickup-group', ['last_app' => 'lua', 'last_arg' => 'intercept_group.lua 101']);
+        $insert('pickup-beats-busy', ['last_app' => 'lua', 'last_arg' => 'intercept.lua 101', 'hangup_cause' => 'USER_BUSY']);
+
+        $insert('busy-one', ['last_app' => 'answer', 'hangup_cause' => 'USER_BUSY']);
+        $insert('busy-beats-no-destination', [
+            'last_app' => 'eval', 'last_arg' => 'not_secure', 'sip_hangup_disposition' => 'send_refuse',
+            'hangup_cause' => 'USER_BUSY',
+        ]);
+
+        $insert('external-one', ['direction' => 'outbound', 'last_app' => 'bridge']);
+        $insert('no-destination-one', [
+            'last_app' => 'eval', 'last_arg' => 'not_secure', 'sip_hangup_disposition' => 'send_refuse',
+        ]);
+        $insert('unidentified-one', ['last_app' => 'answer']);
+
+        // Rows outside OTHER (answered, other domain) never enter the reasons.
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-row',
+            'bridge_uuid' => 'bridge-answered',
+            'billsec' => 30,
+            'last_app' => 'ivr',
+            'sip_hangup_disposition' => 'recv_bye',
+            'start_epoch' => $at,
+        ]);
+        $insert('other-domain-row', [
+            'domain_uuid' => self::OTHER_DOMAIN, 'last_app' => 'ivr', 'sip_hangup_disposition' => 'recv_bye',
+        ]);
+
+        $result = $this->service()->dashboard(self::DOMAIN, $this->range());
+        $reasons = collect($result['other_reasons'])->keyBy('key');
+
+        $expected = [
+            CallResultClassifier::REASON_IVR_ABANDONED => 3,
+            CallResultClassifier::REASON_ANNOUNCEMENT => 3,
+            CallResultClassifier::REASON_PICKUP => 3,
+            CallResultClassifier::REASON_VOICEMAIL => 2,
+            CallResultClassifier::REASON_BUSY => 2,
+            CallResultClassifier::REASON_EXTERNAL_NOT_COMPLETED => 1,
+            CallResultClassifier::REASON_NO_DESTINATION => 1,
+            CallResultClassifier::REASON_UNIDENTIFIED => 1,
+        ];
+        $this->assertSame($expected, $reasons->map(fn ($row) => $row['total'])->all());
+        $this->assertSame(16, $this->resultTotal($result, CallResultClassifier::OTHER));
+        $this->assertSame(16, array_sum($reasons->pluck('total')->all()));
+        $this->assertEqualsWithDelta(1.0, array_sum($reasons->pluck('percent')->all()), 0.0001);
+
+        $totals = $reasons->pluck('total')->all();
+        $sorted = $totals;
+        rsort($sorted);
+        $this->assertSame($sorted, $totals);
+    }
+
+    public function test_other_reasons_respect_filters_domain_and_self_scope(): void
+    {
+        $ownExtension = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        $otherExtension = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        $groupId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+        DB::table('v_extensions')->insert([
+            ['extension_uuid' => $ownExtension, 'domain_uuid' => self::DOMAIN, 'extension' => '100', 'effective_caller_id_name' => 'Alice'],
+            ['extension_uuid' => $otherExtension, 'domain_uuid' => self::DOMAIN, 'extension' => '200', 'effective_caller_id_name' => 'Bob'],
+        ]);
+        DB::table('v_ring_groups')->insert([
+            'ring_group_uuid' => $groupId, 'domain_uuid' => self::DOMAIN,
+            'ring_group_extension' => '8000', 'ring_group_name' => 'Sales',
+        ]);
+
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $base = [
+            'bridge_uuid' => null, 'billsec' => 0, 'status' => 'no_answer',
+            'hangup_cause' => 'NORMAL_CLEARING', 'missed_call' => false, 'start_epoch' => $at,
+        ];
+        $this->insertCdr(array_merge($base, [
+            'xml_cdr_uuid' => 'own-ivr', 'direction' => 'inbound', 'extension_uuid' => $ownExtension,
+            'ring_group_uuid' => $groupId, 'last_app' => 'ivr', 'sip_hangup_disposition' => 'recv_bye',
+            'destination_number' => '101',
+        ]));
+        $this->insertCdr(array_merge($base, [
+            'xml_cdr_uuid' => 'other-external', 'direction' => 'outbound', 'extension_uuid' => $otherExtension,
+            'last_app' => 'bridge', 'destination_number' => '5511999999999',
+        ]));
+        $this->insertCdr(array_merge($base, [
+            'xml_cdr_uuid' => 'other-announcement', 'direction' => 'inbound', 'extension_uuid' => $otherExtension,
+            'last_app' => 'playback', 'destination_number' => '102',
+        ]));
+        $this->insertCdr(array_merge($base, [
+            'xml_cdr_uuid' => 'foreign-domain', 'domain_uuid' => self::OTHER_DOMAIN, 'direction' => 'inbound',
+            'last_app' => 'ivr', 'sip_hangup_disposition' => 'recv_bye', 'destination_number' => '103',
+        ]));
+
+        $service = $this->service();
+        $all = $service->dashboard(self::DOMAIN, $this->range());
+        $this->assertSame(3, array_sum(array_column($all['other_reasons'], 'total')));
+        $this->assertSame(
+            [CallResultClassifier::REASON_IVR_ABANDONED, CallResultClassifier::REASON_ANNOUNCEMENT, CallResultClassifier::REASON_EXTERNAL_NOT_COMPLETED],
+            array_column($all['other_reasons'], 'key')
+        );
+
+        $inbound = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'inbound']));
+        $this->assertSame(2, array_sum(array_column($inbound['other_reasons'], 'total')));
+        $byGroup = $service->dashboard(self::DOMAIN, $this->range(['ring_group_uuid' => $groupId]));
+        $this->assertSame(1, array_sum(array_column($byGroup['other_reasons'], 'total')));
+        $answered = $service->dashboard(self::DOMAIN, $this->range(['result' => CallResultClassifier::ANSWERED]));
+        $this->assertSame([], $answered['other_reasons']);
+
+        $this->grant(['call_dashboard_view', 'xml_cdr_view_self_records']);
+        $user = new User();
+        $user->extension_uuid = $ownExtension;
+        auth()->setUser($user);
+        $self = $service->dashboard(self::DOMAIN, $this->range(['extension_uuid' => $otherExtension]));
+        $this->assertSame(1, array_sum(array_column($self['other_reasons'], 'total')));
+        $this->assertSame(CallResultClassifier::REASON_IVR_ABANDONED, $self['other_reasons'][0]['key']);
+    }
+
+    public function test_other_reasons_destinations_use_names_external_group_and_recording_file(): void
+    {
+        DB::table('v_extensions')->insert([
+            ['extension_uuid' => '11111111-1111-4111-8111-111111111111', 'domain_uuid' => self::DOMAIN, 'extension' => '101', 'effective_caller_id_name' => 'Alice'],
+            ['extension_uuid' => '22222222-2222-4222-8222-222222222222', 'domain_uuid' => self::DOMAIN, 'extension' => '200', 'effective_caller_id_name' => 'Bob'],
+        ]);
+        DB::table('v_ring_groups')->insert([
+            ['ring_group_uuid' => '33333333-3333-4333-8333-333333333333', 'domain_uuid' => self::DOMAIN, 'ring_group_extension' => '200', 'ring_group_name' => 'Roberta'],
+            ['ring_group_uuid' => '44444444-4444-4444-8444-444444444444', 'domain_uuid' => self::DOMAIN, 'ring_group_extension' => '8000', 'ring_group_name' => 'Sales'],
+            ['ring_group_uuid' => '55555555-5555-4555-8555-555555555555', 'domain_uuid' => self::OTHER_DOMAIN, 'ring_group_extension' => '8000', 'ring_group_name' => 'Foreign'],
+        ]);
+        DB::table('v_ivr_menus')->insert([
+            'domain_uuid' => self::DOMAIN, 'ivr_menu_extension' => '7000', 'ivr_menu_name' => 'Support',
+        ]);
+        DB::table('v_dialplans')->insert([
+            ['domain_uuid' => self::DOMAIN, 'dialplan_number' => '101', 'dialplan_name' => 'Alice'],
+            ['domain_uuid' => self::DOMAIN, 'dialplan_number' => '7000', 'dialplan_name' => 'Support'],
+            ['domain_uuid' => self::OTHER_DOMAIN, 'dialplan_number' => '8000', 'dialplan_name' => 'Foreign Plan'],
+        ]);
+
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $insert = function (array $overrides) use ($at) {
+            $this->insertCdr(array_merge([
+                'bridge_uuid' => null,
+                'billsec' => 0,
+                'status' => 'no_answer',
+                'hangup_cause' => 'NORMAL_CLEARING',
+                'sip_hangup_disposition' => null,
+                'missed_call' => false,
+                'last_app' => 'answer',
+                'start_epoch' => $at,
+            ], $overrides));
+        };
+
+        foreach ([
+            ['number' => '1234567', 'count' => 4],
+            ['number' => '101', 'count' => 3],
+            ['number' => '200', 'count' => 2],
+            ['number' => '999', 'count' => 1],
+        ] as $entry) {
+            for ($i = 0; $i < $entry['count']; $i++) {
+                $insert(['destination_number' => $entry['number']]);
+            }
+        }
+        $insert(['last_app' => 'answer', 'hangup_cause' => 'USER_BUSY', 'destination_number' => '8000']);
+        $insert(['last_app' => 'answer', 'hangup_cause' => 'USER_BUSY', 'destination_number' => '7000']);
+        for ($i = 0; $i < 2; $i++) {
+            $insert([
+                'last_app' => 'lua',
+                'last_arg' => 'streamfile.lua /usr/share/freeswitch/sounds/domain/promo.wav',
+                'destination_number' => '555',
+            ]);
+        }
+        $insert(['last_app' => 'playback', 'destination_number' => '555']);
+
+        $reasons = collect(
+            $this->service()->dashboard(self::DOMAIN, $this->range())['other_reasons']
+        )->keyBy('key');
+
+        $this->assertSame([
+            ['label' => 'External number', 'total' => 4],
+            ['label' => '101 - Alice', 'total' => 3],
+            ['label' => '200', 'total' => 2],
+        ], $reasons[CallResultClassifier::REASON_UNIDENTIFIED]['destinations']);
+
+        $this->assertSame([
+            ['label' => '7000 - Support', 'total' => 1],
+            ['label' => '8000 - Sales', 'total' => 1],
+        ], $reasons[CallResultClassifier::REASON_BUSY]['destinations']);
+
+        $this->assertSame([
+            ['label' => 'promo.wav', 'total' => 2],
+            ['label' => '555', 'total' => 1],
+        ], $reasons[CallResultClassifier::REASON_ANNOUNCEMENT]['destinations']);
     }
 
     private function service(): CallDashboardService
