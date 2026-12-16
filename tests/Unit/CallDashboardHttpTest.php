@@ -56,6 +56,9 @@ class CallDashboardHttpTest extends TestCase
             $table->string('originating_leg_uuid')->nullable();
             $table->string('cc_member_session_uuid')->nullable();
             $table->string('cc_callback_attempt_uuid')->nullable();
+            $table->string('last_app')->nullable();
+            $table->string('last_arg')->nullable();
+            $table->string('destination_number')->nullable();
         });
         Schema::create('v_call_center_queues', function (Blueprint $table) {
             $table->string('call_center_queue_uuid');

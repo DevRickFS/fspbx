@@ -20,6 +20,26 @@ final class CallResultClassifier
     public const TECHNICAL_FAILURE = 'technical_failure';
     public const OTHER = 'other';
 
+    public const REASON_IVR_ABANDONED = 'ivr_abandoned';
+    public const REASON_ANNOUNCEMENT = 'announcement';
+    public const REASON_VOICEMAIL = 'voicemail';
+    public const REASON_PICKUP = 'pickup';
+    public const REASON_BUSY = 'busy';
+    public const REASON_EXTERNAL_NOT_COMPLETED = 'external_not_completed';
+    public const REASON_NO_DESTINATION = 'no_destination';
+    public const REASON_UNIDENTIFIED = 'unidentified';
+
+    public const REASONS = [
+        self::REASON_IVR_ABANDONED,
+        self::REASON_ANNOUNCEMENT,
+        self::REASON_VOICEMAIL,
+        self::REASON_PICKUP,
+        self::REASON_BUSY,
+        self::REASON_EXTERNAL_NOT_COMPLETED,
+        self::REASON_NO_DESTINATION,
+        self::REASON_UNIDENTIFIED,
+    ];
+
     public const RESULTS = [
         self::ANSWERED,
         self::CANCELLED,
@@ -68,6 +88,25 @@ final class CallResultClassifier
             WHEN {$alias}.ring_group_uuid IS NOT NULL AND {$alias}.missed_call = true AND {$hasNoBridge} AND {$alias}.sip_hangup_disposition = 'send_bye' THEN '".self::NOT_ANSWERED."'
             WHEN {$alias}.ring_group_uuid IS NOT NULL AND {$hasNoBridge} AND {$alias}.sip_hangup_disposition = 'send_refuse' THEN '".self::FLOW_CLOSED."'
             ELSE '".self::OTHER."' END";
+    }
+
+    /**
+     * Explains why an OTHER row stayed in "Outras / Revisar".
+     *
+     * Rules are ordered by precedence and apply only to rows already classified
+     * as OTHER. Portable between PostgreSQL and SQLite.
+     */
+    public static function reasonSql(string $alias = 'v_xml_cdr'): string
+    {
+        return "CASE
+            WHEN {$alias}.last_app IN ('ivr', 'sleep') AND {$alias}.sip_hangup_disposition = 'recv_bye' THEN '".self::REASON_IVR_ABANDONED."'
+            WHEN ({$alias}.last_app = 'lua' AND {$alias}.last_arg LIKE 'streamfile.lua %') OR {$alias}.last_app = 'playback' THEN '".self::REASON_ANNOUNCEMENT."'
+            WHEN {$alias}.last_app = 'lua' AND {$alias}.last_arg LIKE 'app.lua voicemail%' THEN '".self::REASON_VOICEMAIL."'
+            WHEN {$alias}.last_app = 'lua' AND ({$alias}.last_arg LIKE 'intercept.lua%' OR {$alias}.last_arg LIKE 'intercept_group.lua%') THEN '".self::REASON_PICKUP."'
+            WHEN {$alias}.hangup_cause = 'USER_BUSY' THEN '".self::REASON_BUSY."'
+            WHEN {$alias}.direction = 'outbound' AND {$alias}.last_app = 'bridge' AND COALESCE({$alias}.billsec, 0) = 0 THEN '".self::REASON_EXTERNAL_NOT_COMPLETED."'
+            WHEN {$alias}.sip_hangup_disposition = 'send_refuse' AND COALESCE({$alias}.billsec, 0) = 0 AND {$alias}.last_app = 'eval' AND {$alias}.last_arg = 'not_secure' THEN '".self::REASON_NO_DESTINATION."'
+            ELSE '".self::REASON_UNIDENTIFIED."' END";
     }
 
     private static function hasBridgeSql(string $alias): string

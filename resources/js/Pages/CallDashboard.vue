@@ -24,6 +24,7 @@
                                 <DatePicker
                                     :dateRange="filterData.dateRange"
                                     :timezone="timezone"
+                                    :format="datePickerFormat"
                                     :clearable="false"
                                     @update:date-range="handleUpdateDateRange"
                                 />
@@ -249,6 +250,42 @@
                     </section>
                 </div>
 
+                <section class="mb-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
+                    <h2 class="mb-4 text-sm font-semibold text-gray-950">{{ $t('Other / review - by reason') }}</h2>
+                    <div v-if="loading" class="flex h-32 items-center justify-center text-sm text-gray-500">
+                        {{ $t('Loading...') }}
+                    </div>
+                    <div v-else-if="otherReasons.length === 0" class="flex h-32 items-center justify-center text-sm text-gray-500">
+                        {{ $t('No calls in Other / review for this period.') }}
+                    </div>
+                    <div v-else class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-100 text-sm">
+                            <thead class="bg-gray-50">
+                                <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                                    <th class="px-3 py-2">{{ $t('Reason') }}</th>
+                                    <th class="px-3 py-2 text-right">{{ $t('Total') }}</th>
+                                    <th class="px-3 py-2 text-right">{{ $t('% of other') }}</th>
+                                    <th class="px-3 py-2 text-right">{{ $t('Minutes') }}</th>
+                                    <th class="px-3 py-2">{{ $t('Top destinations') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100">
+                                <tr v-for="row in otherReasons" :key="row.key" class="hover:bg-gray-50">
+                                    <td class="px-3 py-2 text-gray-900">{{ otherReasonLabel(row.key) }}</td>
+                                    <td class="px-3 py-2 text-right tabular-nums text-gray-900">{{ formatNumber(row.total) }}</td>
+                                    <td class="px-3 py-2 text-right tabular-nums text-gray-500">{{ formatPercent(row.percent) }}</td>
+                                    <td class="px-3 py-2 text-right tabular-nums text-gray-500">{{ formatMinutes(row.minutes) }}</td>
+                                    <td class="px-3 py-2 text-gray-600">
+                                        <span v-for="(destination, index) in row.destinations" :key="destination.label">
+                                            <span v-if="index > 0">, </span>{{ destination.label }} ({{ formatNumber(destination.total) }})
+                                        </span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
                 <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
                     <section
                         v-for="section in rankingSections"
@@ -319,7 +356,7 @@ import {
     LinearScale,
     Tooltip,
 } from 'chart.js';
-import { trans } from '@i18n';
+import { currentLocale, trans } from '@i18n';
 import MainLayout from '../Layouts/MainLayout.vue';
 import DatePicker from './components/general/DatePicker.vue';
 import Notification from './components/notifications/Notification.vue';
@@ -354,14 +391,24 @@ const RESULT_COLORS = {
     other: '#9ca3af',
 };
 
-const directionOptions = [
+const RESULT_KEYS = [
+    'answered',
+    'cancelled',
+    'abandoned',
+    'not_answered',
+    'flow_closed',
+    'technical_failure',
+    'other',
+];
+
+const directionOptions = computed(() => [
     { value: 'inbound', name: trans('Inbound') },
     { value: 'outbound', name: trans('Outbound') },
     { value: 'local', name: trans('Local') },
     { value: 'unclassified', name: trans('Unclassified') },
-];
+]);
 
-const resultOptions = [
+const resultOptions = computed(() => [
     { value: null, name: trans('All results') },
     { value: 'answered', name: trans('Answered calls') },
     { value: 'cancelled', name: trans('Immediate cancellations') },
@@ -370,11 +417,11 @@ const resultOptions = [
     { value: 'flow_closed', name: trans('Closed by call flow') },
     { value: 'technical_failure', name: trans('Technical failures') },
     { value: 'other', name: trans('Other / review') },
-];
+]);
 
-const resultLabel = (key) => resultOptions.find((item) => item.value === key)?.name ?? key;
+const resultLabel = (key) => resultOptions.value.find((item) => item.value === key)?.name ?? key;
 
-const statusOptions = [
+const statusOptions = computed(() => [
     { value: 'answered', name: trans('Answered') },
     { value: 'unanswered', name: trans('Unanswered') },
     { value: 'no_answer', name: trans('No Answer') },
@@ -386,7 +433,30 @@ const statusOptions = [
     { value: 'queue_timeout', name: trans('Timed out') },
     { value: 'queue_other', name: trans('Other queue outcome') },
     { value: 'callback_requested', name: trans('Callback requested') },
-];
+]);
+
+const otherReasonLabel = (key) => {
+    switch (key) {
+        case 'ivr_abandoned':
+            return trans('Hung up in IVR');
+        case 'announcement':
+            return trans('Heard a recorded announcement');
+        case 'voicemail':
+            return trans('Went to voicemail');
+        case 'pickup':
+            return trans('Call pickup code (*8)');
+        case 'busy':
+            return trans('Busy destination');
+        case 'external_not_completed':
+            return trans('External call not completed');
+        case 'no_destination':
+            return trans('Dialed number without destination');
+        case 'unidentified':
+            return trans('No reason identified');
+        default:
+            return key;
+    }
+};
 
 const startLocal = moment.utc(props.startPeriod).tz(props.timezone);
 const endLocal = moment.utc(props.endPeriod).tz(props.timezone);
@@ -397,9 +467,7 @@ const defaultDateRange = () => [
 ];
 
 const emptyResults = () =>
-    resultOptions
-        .filter((item) => item.value !== null)
-        .map((item) => ({ key: item.value, total: 0, percent: null, minutes: 0 }));
+    RESULT_KEYS.map((key) => ({ key, total: 0, percent: null, minutes: 0 }));
 
 const emptyDashboard = () => ({
     period: null,
@@ -413,6 +481,7 @@ const emptyDashboard = () => ({
         unique_calls: 0,
     },
     results: emptyResults(),
+    other_reasons: [],
     directions: [],
     statuses: [],
     series: { granularity: 'day', buckets: [], series: [] },
@@ -463,15 +532,103 @@ const handleErrorResponse = (error) => {
 
 const kpis = computed(() => dashboard.value.kpis);
 const results = computed(() => dashboard.value.results ?? []);
+const otherReasons = computed(() => dashboard.value.other_reasons ?? []);
 const statuses = computed(() => dashboard.value.statuses ?? []);
 const period = computed(() => dashboard.value.period);
 const hasCalls = computed(() => Number(kpis.value.total) > 0);
 
+const FALLBACK_LOCALE = 'en-us';
+
+const activeLocale = () => {
+    const value = currentLocale.value;
+    if (typeof value !== 'string' || value.trim() === '') {
+        return FALLBACK_LOCALE;
+    }
+
+    const normalized = value.trim().replace(/_/g, '-');
+    try {
+        Intl.getCanonicalLocales(normalized);
+        return normalized;
+    } catch {
+        return FALLBACK_LOCALE;
+    }
+};
+const pad2 = (value) => String(value).padStart(2, '0');
+
+const parseBucket = (bucket) => {
+    const [datePart, hourPart] = String(bucket).split(' ');
+    const [year, month, day] = datePart.split('-').map(Number);
+    return {
+        year,
+        month,
+        day,
+        hour: hourPart === undefined ? null : Number(hourPart),
+    };
+};
+
+const formatBucketLabel = (bucket, hourly) => {
+    const locale = activeLocale();
+    const { year, month, day, hour } = parseBucket(bucket);
+
+    if (locale.toLowerCase() === 'pt-br') {
+        return hourly
+            ? `${pad2(day)}/${pad2(month)} ${pad2(hour)}h`
+            : `${pad2(day)}/${pad2(month)}/${year}`;
+    }
+
+    const date = new Date(year, month - 1, day, hourly ? (hour ?? 0) : 0);
+    if (hourly) {
+        return new Intl.DateTimeFormat(locale, {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            hour12: false,
+        }).format(date);
+    }
+
+    return new Intl.DateTimeFormat(locale, {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+    }).format(date);
+};
+
+const formatMomentDate = (value) => {
+    const locale = activeLocale();
+    if (locale.toLowerCase() === 'pt-br') {
+        return value.format('DD/MM/YYYY');
+    }
+
+    return new Intl.DateTimeFormat(locale, {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+    }).format(value.toDate());
+};
+
+const datePickerFormat = computed(() => {
+    const locale = activeLocale();
+    if (locale.toLowerCase() === 'pt-br') {
+        return 'dd/MM/yyyy';
+    }
+
+    const tokens = { day: 'dd', month: 'MM', year: 'yyyy' };
+    const parts = new Intl.DateTimeFormat(locale, {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+    }).formatToParts(new Date(2024, 0, 2));
+    const separator = parts.find((part) => part.type === 'literal')?.value ?? '/';
+    const ordered = parts.filter((part) => tokens[part.type]).map((part) => tokens[part.type]);
+
+    return ordered.length > 0 ? ordered.join(separator) : 'MM/dd/yyyy';
+});
+
 const periodLabel = computed(() => {
     if (!period.value) return '';
-    const start = moment.utc(period.value.start).tz(props.timezone).format('YYYY-MM-DD');
-    const end = moment.utc(period.value.end).tz(props.timezone).format('YYYY-MM-DD');
-    return `${start} – ${end}`;
+    const start = moment.utc(period.value.start).tz(props.timezone);
+    const end = moment.utc(period.value.end).tz(props.timezone);
+    return `${formatMomentDate(start)} – ${formatMomentDate(end)}`;
 });
 
 const directionLabel = (key) => {
@@ -496,29 +653,34 @@ const statusLabel = (key) => {
         failed: trans('Failed'),
         missed: trans('Missed'),
     };
-    const option = statusOptions.find((item) => item.value === key);
+    const option = statusOptions.value.find((item) => item.value === key);
     return option ? option.name : (extraLabels[key] ?? key);
 };
 
-const formatNumber = (value) => new Intl.NumberFormat().format(Number(value ?? 0));
+const formatNumber = (value) => new Intl.NumberFormat(activeLocale()).format(Number(value ?? 0));
+const formatDecimal = (value) => new Intl.NumberFormat(activeLocale(), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+}).format(Number(value));
 const formatPercent = (rate) => {
     if (rate === null || rate === undefined) return '—';
-    return `${(Number(rate) * 100).toFixed(1)}%`;
+    return `${formatDecimal(Number(rate) * 100)}%`;
 };
 const formatSeconds = (value) => {
     if (value === null || value === undefined) return '—';
-    return `${Number(value).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
+    return `${formatDecimal(value)} s`;
 };
 const formatMinutes = (value) => {
     if (value === null || value === undefined) return '—';
-    return `${Number(value).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} min`;
+    return `${formatDecimal(value)} min`;
 };
 
 const timelineChartData = computed(() => {
     const buckets = dashboard.value.series?.buckets ?? [];
     const series = dashboard.value.series?.series ?? [];
+    const hourly = dashboard.value.series?.granularity === 'hour';
     return {
-        labels: buckets,
+        labels: buckets.map((bucket) => formatBucketLabel(bucket, hourly)),
         datasets: series.map((item) => ({
             label: resultLabel(item.key),
             data: item.data,
