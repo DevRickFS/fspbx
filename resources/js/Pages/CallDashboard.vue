@@ -132,59 +132,79 @@
                     </div>
                 </section>
 
-                <div class="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Total calls') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatNumber(kpis.total) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('All filtered calls') }) }}</p>
+                <section class="mb-6">
+                    <h2 class="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                        <ChartBarIcon class="h-4 w-4" aria-hidden="true" />
+                        <span>{{ $t('Performance') }}</span>
+                    </h2>
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        <div
+                            v-for="card in performanceCards"
+                            :key="card.key"
+                            class="flex h-full min-w-0 flex-col rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200"
+                        >
+                            <div class="flex items-center gap-3">
+                                <span
+                                    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
+                                    :style="{ backgroundColor: card.background }"
+                                >
+                                    <component :is="card.icon" class="h-5 w-5" :style="{ color: card.color }" aria-hidden="true" />
+                                </span>
+                                <p class="text-xs font-semibold uppercase tracking-wide text-gray-600">{{ card.title }}</p>
+                            </div>
+                            <template v-if="loading">
+                                <div class="mt-4 h-8 w-24 animate-pulse rounded bg-gray-100"></div>
+                                <div class="mt-3 space-y-2">
+                                    <div class="h-3 w-32 animate-pulse rounded bg-gray-100"></div>
+                                    <div class="h-3 w-24 animate-pulse rounded bg-gray-100"></div>
+                                </div>
+                            </template>
+                            <template v-else>
+                                <p class="mt-4 text-3xl font-bold leading-none tabular-nums" :style="{ color: card.color }">{{ card.value }}</p>
+                                <div v-if="card.lines.length" class="mt-3 space-y-0.5 text-xs text-gray-500">
+                                    <p v-for="(line, index) in card.lines" :key="index">{{ line }}</p>
+                                </div>
+                            </template>
+                        </div>
                     </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Answer rate') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatPercent(kpis.answer_rate) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('Answered calls') + ' / ' + $t('Total calls') }) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Minutes') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatMinutes(kpis.minutes) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('All filtered calls') }) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Average talk time') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatSeconds(kpis.avg_talk_seconds) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('Answered calls') }) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Average wait time') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatSeconds(kpis.avg_wait_seconds) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('Answered calls') }) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Unique calls') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatNumber(kpis.unique_calls) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('All filtered calls') }) }}</p>
-                    </div>
-                </div>
+                </section>
 
-                <div class="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-7">
-                    <div
-                        v-for="row in results"
-                        :key="row.key"
-                        class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200"
-                    >
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ resultLabel(row.key) }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-16 animate-pulse rounded bg-gray-100"></p>
-                        <template v-else>
-                            <p class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatNumber(row.total) }}</p>
-                            <p class="mt-1 text-xs text-gray-500">{{ formatPercent(row.percent) }}</p>
-                        </template>
+                <section class="mb-6">
+                    <h2 class="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                        <ChartPieIcon class="h-4 w-4" aria-hidden="true" />
+                        <span>{{ $t('Results') }}</span>
+                    </h2>
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        <div
+                            v-for="card in resultCards"
+                            :key="card.key"
+                            class="flex h-full min-w-0 flex-col rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200"
+                        >
+                            <div class="flex items-center gap-3">
+                                <span
+                                    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
+                                    :style="{ backgroundColor: card.background }"
+                                >
+                                    <component :is="card.icon" class="h-5 w-5" :style="{ color: card.color }" aria-hidden="true" />
+                                </span>
+                                <p class="text-xs font-semibold uppercase tracking-wide text-gray-600">{{ card.title }}</p>
+                            </div>
+                            <template v-if="loading">
+                                <div class="mt-4 h-8 w-20 animate-pulse rounded bg-gray-100"></div>
+                                <div class="mt-3 space-y-2">
+                                    <div class="h-3 w-24 animate-pulse rounded bg-gray-100"></div>
+                                    <div class="h-3 w-16 animate-pulse rounded bg-gray-100"></div>
+                                </div>
+                            </template>
+                            <template v-else>
+                                <p class="mt-4 text-3xl font-bold leading-none tabular-nums" :style="{ color: card.color }">{{ card.value }}</p>
+                                <div v-if="card.lines.length" class="mt-3 space-y-0.5 text-xs text-gray-500">
+                                    <p v-for="(line, index) in card.lines" :key="index">{{ line }}</p>
+                                </div>
+                            </template>
+                        </div>
                     </div>
-                </div>
+                </section>
 
                 <section class="mb-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
                     <div class="mb-4 flex items-baseline justify-between gap-3">
@@ -356,6 +376,22 @@ import {
     LinearScale,
     Tooltip,
 } from 'chart.js';
+import {
+    ChartBarIcon,
+    ChartPieIcon,
+    ChatBubbleLeftRightIcon,
+    CheckCircleIcon,
+    ClockIcon,
+    ExclamationCircleIcon,
+    ExclamationTriangleIcon,
+    FingerPrintIcon,
+    NoSymbolIcon,
+    PauseCircleIcon,
+    PhoneIcon,
+    PhoneXMarkIcon,
+    QuestionMarkCircleIcon,
+    StopCircleIcon,
+} from '@heroicons/vue/24/outline';
 import { currentLocale, trans } from '@i18n';
 import MainLayout from '../Layouts/MainLayout.vue';
 import DatePicker from './components/general/DatePicker.vue';
@@ -400,6 +436,44 @@ const RESULT_KEYS = [
     'technical_failure',
     'other',
 ];
+
+const KPI_CARD_STYLES = {
+    total: { color: '#047857', background: '#d1fae5', icon: PhoneIcon },
+    answer_rate: { color: '#0f766e', background: '#ccfbf1', icon: CheckCircleIcon },
+    minutes: { color: '#4338ca', background: '#e0e7ff', icon: ClockIcon },
+    avg_talk: { color: '#0369a1', background: '#e0f2fe', icon: ChatBubbleLeftRightIcon },
+    avg_wait: { color: '#b45309', background: '#fef3c7', icon: PauseCircleIcon },
+    unique_calls: { color: '#6d28d9', background: '#ede9fe', icon: FingerPrintIcon },
+};
+
+const RESULT_CARD_STYLES = {
+    answered: { color: '#047857', icon: CheckCircleIcon },
+    cancelled: { color: '#475569', icon: NoSymbolIcon },
+    abandoned: { color: '#b91c1c', icon: PhoneXMarkIcon },
+    not_answered: { color: '#be123c', icon: ExclamationCircleIcon },
+    flow_closed: { color: '#6d28d9', icon: StopCircleIcon },
+    technical_failure: { color: '#b45309', icon: ExclamationTriangleIcon },
+    other: { color: '#4b5563', icon: QuestionMarkCircleIcon },
+};
+
+const hexToRgba = (hex, alpha) => {
+    const raw = String(hex).replace('#', '');
+    const normalized = raw.length === 3 ? raw.split('').map((char) => char + char).join('') : raw;
+    const value = parseInt(normalized, 16);
+    if (!Number.isFinite(value) || normalized.length !== 6) {
+        return `rgba(156, 163, 175, ${alpha})`;
+    }
+
+    return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`;
+};
+
+const resultCardStyle = (key) => {
+    const style = RESULT_CARD_STYLES[key] ?? RESULT_CARD_STYLES.other;
+    return {
+        ...style,
+        background: hexToRgba(RESULT_COLORS[key] ?? '#9ca3af', 0.14),
+    };
+};
 
 const directionOptions = computed(() => [
     { value: 'inbound', name: trans('Inbound') },
@@ -478,6 +552,10 @@ const emptyDashboard = () => ({
         minutes: 0,
         avg_talk_seconds: null,
         avg_wait_seconds: null,
+        min_talk_seconds: null,
+        max_talk_seconds: null,
+        min_wait_seconds: null,
+        max_wait_seconds: null,
         unique_calls: 0,
     },
     results: emptyResults(),
@@ -536,6 +614,97 @@ const otherReasons = computed(() => dashboard.value.other_reasons ?? []);
 const statuses = computed(() => dashboard.value.statuses ?? []);
 const period = computed(() => dashboard.value.period);
 const hasCalls = computed(() => Number(kpis.value.total) > 0);
+
+const hasValue = (value) => value !== null && value !== undefined;
+
+const performanceCards = computed(() => {
+    const summary = kpis.value;
+    const answeredMinutes = Number(results.value.find((row) => row.key === 'answered')?.minutes ?? 0);
+    const otherMinutes = Math.max(0, Number(summary.minutes ?? 0) - answeredMinutes);
+    const directionLines = (dashboard.value.directions ?? [])
+        .filter((row) => Number(row.total) > 0)
+        .map((row) => `${formatNumber(row.total)} ${directionLabel(row.key)}`);
+
+    const talkLines = [];
+    if (hasValue(summary.min_talk_seconds)) {
+        talkLines.push(trans('Shortest call: :duration', { duration: formatDuration(summary.min_talk_seconds) }));
+    }
+    if (hasValue(summary.max_talk_seconds)) {
+        talkLines.push(trans('Longest call: :duration', { duration: formatDuration(summary.max_talk_seconds) }));
+    }
+    const waitLines = [];
+    if (hasValue(summary.min_wait_seconds)) {
+        waitLines.push(trans('Shortest wait: :duration', { duration: formatDuration(summary.min_wait_seconds) }));
+    }
+    if (hasValue(summary.max_wait_seconds)) {
+        waitLines.push(trans('Longest wait: :duration', { duration: formatDuration(summary.max_wait_seconds) }));
+    }
+    const answeredBase = trans('Base: :base', { base: trans('answered calls') });
+
+    return [
+        {
+            key: 'total',
+            title: trans('Total calls'),
+            ...KPI_CARD_STYLES.total,
+            value: formatNumber(summary.total),
+            lines: directionLines,
+        },
+        {
+            key: 'answer_rate',
+            title: trans('Answer rate'),
+            ...KPI_CARD_STYLES.answer_rate,
+            value: formatPercent(summary.answer_rate),
+            lines: [
+                trans(':answered answered of :total', {
+                    answered: formatNumber(summary.answered),
+                    total: formatNumber(summary.total),
+                }),
+            ],
+        },
+        {
+            key: 'minutes',
+            title: trans('Minutes'),
+            ...KPI_CARD_STYLES.minutes,
+            value: formatMinutes(summary.minutes),
+            lines: [
+                trans(':minutes in answered calls', { minutes: formatMinutes(answeredMinutes) }),
+                trans(':minutes in other calls', { minutes: formatMinutes(otherMinutes) }),
+            ],
+        },
+        {
+            key: 'avg_talk',
+            title: trans('Average talk time'),
+            ...KPI_CARD_STYLES.avg_talk,
+            value: formatDuration(summary.avg_talk_seconds),
+            lines: [...talkLines, answeredBase],
+        },
+        {
+            key: 'avg_wait',
+            title: trans('Average wait time'),
+            ...KPI_CARD_STYLES.avg_wait,
+            value: formatDuration(summary.avg_wait_seconds),
+            lines: [...waitLines, answeredBase],
+        },
+        {
+            key: 'unique_calls',
+            title: trans('Unique calls'),
+            ...KPI_CARD_STYLES.unique_calls,
+            value: formatNumber(summary.unique_calls),
+            lines: [trans('Base: :base', { base: trans('All filtered calls') })],
+        },
+    ];
+});
+
+const resultCards = computed(() => results.value.map((row) => ({
+    key: row.key,
+    title: resultLabel(row.key),
+    ...resultCardStyle(row.key),
+    value: formatNumber(row.total),
+    lines: [
+        trans(':percent of total', { percent: formatPercent(row.percent) }),
+        formatMinutes(row.minutes),
+    ],
+})));
 
 const FALLBACK_LOCALE = 'en-us';
 
@@ -666,9 +835,14 @@ const formatPercent = (rate) => {
     if (rate === null || rate === undefined) return '—';
     return `${formatDecimal(Number(rate) * 100)}%`;
 };
-const formatSeconds = (value) => {
+const formatDuration = (value) => {
     if (value === null || value === undefined) return '—';
-    return `${formatDecimal(value)} s`;
+    const seconds = Math.round(Number(value));
+    if (!Number.isFinite(seconds) || seconds < 0) return '—';
+    return trans(':minutes min :seconds s', {
+        minutes: Math.floor(seconds / 60),
+        seconds: pad2(seconds % 60),
+    });
 };
 const formatMinutes = (value) => {
     if (value === null || value === undefined) return '—';

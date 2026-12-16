@@ -584,6 +584,10 @@ class CallDashboardServiceTest extends TestCase
         $this->assertEqualsWithDelta(0.0, $empty['kpis']['minutes'], 0.0001);
         $this->assertNull($empty['kpis']['avg_talk_seconds']);
         $this->assertNull($empty['kpis']['avg_wait_seconds']);
+        $this->assertNull($empty['kpis']['min_talk_seconds']);
+        $this->assertNull($empty['kpis']['max_talk_seconds']);
+        $this->assertNull($empty['kpis']['min_wait_seconds']);
+        $this->assertNull($empty['kpis']['max_wait_seconds']);
         $this->assertSame(0, $empty['kpis']['unique_calls']);
         $this->assertSame(CallResultClassifier::RESULTS, array_column($empty['results'], 'key'));
         $this->assertSame(array_fill_keys(CallResultClassifier::RESULTS, 0), $this->resultTotals($empty));
@@ -591,6 +595,62 @@ class CallDashboardServiceTest extends TestCase
         $this->assertSame([], $empty['statuses']);
         $this->assertSame(CallResultClassifier::RESULTS, array_column($empty['series']['series'], 'key'));
         $this->assertSame(0, array_sum(array_merge(...array_column($empty['series']['series'], 'data'))));
+    }
+
+    public function test_talk_and_wait_min_max_use_only_answered_calls_with_filters_and_domain(): void
+    {
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-short', 'direction' => 'inbound', 'status' => 'answered',
+            'billsec' => 10, 'waitsec' => 0, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-long', 'direction' => 'inbound', 'status' => 'answered',
+            'billsec' => 200, 'waitsec' => 30, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-null-wait', 'direction' => 'inbound', 'status' => 'answered',
+            'billsec' => 50, 'waitsec' => null, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'not-answered', 'direction' => 'inbound', 'status' => 'no_answer',
+            'bridge_uuid' => null, 'hangup_cause' => 'NORMAL_CLEARING',
+            'billsec' => 999, 'waitsec' => 999, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'other-domain', 'domain_uuid' => self::OTHER_DOMAIN,
+            'direction' => 'inbound', 'status' => 'answered',
+            'billsec' => 5000, 'waitsec' => 5000, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-outbound', 'direction' => 'outbound', 'status' => 'answered',
+            'billsec' => 300, 'waitsec' => 40, 'start_epoch' => $at,
+        ]);
+
+        $service = $this->service();
+        $inbound = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'inbound']));
+        $this->assertSame(10, $inbound['kpis']['min_talk_seconds']);
+        $this->assertSame(200, $inbound['kpis']['max_talk_seconds']);
+        $this->assertSame(0, $inbound['kpis']['min_wait_seconds']);
+        $this->assertSame(30, $inbound['kpis']['max_wait_seconds']);
+
+        $all = $service->dashboard(self::DOMAIN, $this->range());
+        $this->assertSame(10, $all['kpis']['min_talk_seconds']);
+        $this->assertSame(300, $all['kpis']['max_talk_seconds']);
+        $this->assertSame(0, $all['kpis']['min_wait_seconds']);
+        $this->assertSame(40, $all['kpis']['max_wait_seconds']);
+
+        $outbound = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'outbound']));
+        $this->assertSame(300, $outbound['kpis']['min_talk_seconds']);
+        $this->assertSame(300, $outbound['kpis']['max_talk_seconds']);
+        $this->assertSame(40, $outbound['kpis']['min_wait_seconds']);
+        $this->assertSame(40, $outbound['kpis']['max_wait_seconds']);
+
+        $empty = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'local']));
+        $this->assertNull($empty['kpis']['min_talk_seconds']);
+        $this->assertNull($empty['kpis']['max_talk_seconds']);
+        $this->assertNull($empty['kpis']['min_wait_seconds']);
+        $this->assertNull($empty['kpis']['max_wait_seconds']);
     }
 
     public function test_time_series_uses_hourly_buckets_up_to_48_hours_and_daily_buckets_above(): void
