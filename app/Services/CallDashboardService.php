@@ -12,19 +12,7 @@ class CallDashboardService
 {
     public const DIRECTIONS = ['inbound', 'outbound', 'local', 'unclassified'];
 
-    public const STATUS_FILTERS = [
-        'answered',
-        'unanswered',
-        'voicemail',
-        'no_answer',
-        'cancelled',
-        'missed call',
-        'abandoned',
-        'queue_exited',
-        'queue_timeout',
-        'queue_other',
-        'callback_requested',
-    ];
+    public const RESULTS = CallResultClassifier::RESULTS;
 
     public function __construct(private ?CdrDataService $cdrDataService = null)
     {
@@ -110,8 +98,8 @@ class CallDashboardService
             'has_callbacks' => Schema::hasColumn('v_xml_cdr', 'cc_callback_attempt_uuid'),
         ];
 
-        $kpis = $this->kpiRow($this->filteredQuery($filter, $context));
-        $total = $kpis['total'];
+        $summary = $this->resultSummary($this->filteredQuery($filter, $context));
+        $uniqueCalls = $this->uniqueCalls($this->filteredQuery($filter, $context));
 
         $directions = $this->directionBreakdown($this->filteredQuery($filter, $context));
         $statuses = $this->statusBreakdown($this->filteredQuery($filter, $context));
@@ -133,14 +121,15 @@ class CallDashboardService
                 'granularity' => ($endEpoch - $startEpoch) <= 48 * 3600 ? 'hour' : 'day',
             ],
             'kpis' => [
-                'total' => $total,
-                'answered' => $kpis['answered'],
-                'unanswered' => $total - $kpis['answered'],
-                'answer_rate' => $total > 0 ? round($kpis['answered'] / $total, 4) : null,
-                'avg_talk_seconds' => $kpis['avg_talk_seconds'],
-                'avg_wait_seconds' => $kpis['avg_wait_seconds'],
-                'unique_calls' => $kpis['unique_calls'],
+                'total' => $summary['total'],
+                'answered' => $summary['answered'],
+                'answer_rate' => $summary['total'] > 0 ? round($summary['answered'] / $summary['total'], 4) : null,
+                'minutes' => $summary['minutes'],
+                'avg_talk_seconds' => $summary['avg_talk_seconds'],
+                'avg_wait_seconds' => $summary['avg_wait_seconds'],
+                'unique_calls' => $uniqueCalls,
             ],
+            'results' => $summary['results'],
             'directions' => $directions,
             'statuses' => $statuses,
             'series' => $series,
@@ -211,7 +200,6 @@ class CallDashboardService
 
     private function filteredQuery(array $filters, array $context): Builder
     {
-        $statusSql = CdrStatus::sql();
         $query = DB::table('v_xml_cdr')
             ->where('v_xml_cdr.domain_uuid', $context['domain_uuid'])
             ->whereBetween('v_xml_cdr.start_epoch', [$context['start_epoch'], $context['end_epoch']])
@@ -268,22 +256,10 @@ class CallDashboardService
             }
         }
 
-        $status = $filters['status'] ?? null;
-        if ($status === 'answered') {
-            $query->whereRaw("({$statusSql}) = ?", ['answered']);
-        } elseif ($status === 'unanswered') {
-            $query->where(function ($unanswered) use ($statusSql) {
-                $unanswered->whereRaw("({$statusSql}) IS NULL")
-                    ->orWhereRaw("({$statusSql}) <> ?", ['answered']);
-            });
-        } elseif ($status === 'voicemail') {
-            $query->where('v_xml_cdr.voicemail_message', true)
-                ->where(function ($voicemail) {
-                    $voicemail->whereNull('v_xml_cdr.status')
-                        ->orWhere('v_xml_cdr.status', '!=', 'callback_requested');
-                });
-        } elseif ($status !== null && $status !== '') {
-            $query->whereRaw("({$statusSql}) = ?", [$status]);
+        $result = $filters['result'] ?? null;
+        if (is_string($result) && in_array($result, self::RESULTS, true)) {
+            $resultSql = CallResultClassifier::sql();
+            $query->whereRaw("({$resultSql}) = ?", [$result]);
         }
 
         return $query;
@@ -297,35 +273,65 @@ class CallDashboardService
             ->exists();
     }
 
-    private function kpiRow(Builder $query): array
+    private function resultSummary(Builder $query): array
     {
-        $statusSql = CdrStatus::sql();
-        $row = $query
+        $resultSql = CallResultClassifier::sql();
+        $rows = $query
+            ->selectRaw("({$resultSql}) AS result_key")
             ->selectRaw('COUNT(*) AS total')
-            ->selectRaw("SUM(CASE WHEN ({$statusSql}) = 'answered' THEN 1 ELSE 0 END) AS answered")
-            ->selectRaw("AVG(CASE WHEN ({$statusSql}) = 'answered' THEN v_xml_cdr.billsec END) AS avg_billsec")
+            ->selectRaw('COALESCE(SUM(v_xml_cdr.billsec), 0) AS billsec_sum')
+            ->selectRaw('AVG(v_xml_cdr.billsec) AS avg_billsec')
             ->selectRaw('AVG(v_xml_cdr.waitsec) AS avg_waitsec')
+            ->groupByRaw("({$resultSql})")
+            ->get()
+            ->keyBy('result_key');
+
+        $total = (int) $rows->sum(fn ($row) => (int) $row->total);
+        $answeredRow = $rows->get(CallResultClassifier::ANSWERED);
+        $answered = (int) ($answeredRow->total ?? 0);
+
+        $results = [];
+        foreach (self::RESULTS as $key) {
+            $row = $rows->get($key);
+            $count = (int) ($row->total ?? 0);
+            $results[] = [
+                'key' => $key,
+                'total' => $count,
+                'percent' => $total > 0 ? round($count / $total, 4) : null,
+                'minutes' => round((float) ($row->billsec_sum ?? 0) / 60, 1),
+            ];
+        }
+
+        return [
+            'total' => $total,
+            'answered' => $answered,
+            'minutes' => round($rows->sum(fn ($row) => (float) $row->billsec_sum) / 60, 1),
+            'avg_talk_seconds' => $answeredRow && $answeredRow->avg_billsec !== null
+                ? (float) $answeredRow->avg_billsec
+                : null,
+            'avg_wait_seconds' => $answeredRow && $answeredRow->avg_waitsec !== null
+                ? (float) $answeredRow->avg_waitsec
+                : null,
+            'results' => $results,
+        ];
+    }
+
+    private function uniqueCalls(Builder $query): int
+    {
+        $row = $query
             ->selectRaw('COUNT(DISTINCT COALESCE(v_xml_cdr.sip_call_id, CAST(v_xml_cdr.xml_cdr_uuid AS TEXT))) AS unique_calls')
             ->first();
 
-        return [
-            'total' => (int) ($row->total ?? 0),
-            'answered' => (int) ($row->answered ?? 0),
-            'avg_talk_seconds' => $row?->avg_billsec !== null ? (float) $row->avg_billsec : null,
-            'avg_wait_seconds' => $row?->avg_waitsec !== null ? (float) $row->avg_waitsec : null,
-            'unique_calls' => (int) ($row->unique_calls ?? 0),
-        ];
+        return (int) ($row->unique_calls ?? 0);
     }
 
     private function directionBreakdown(Builder $query): array
     {
-        $statusSql = CdrStatus::sql();
         $directionSql = "CASE WHEN v_xml_cdr.direction IN ('inbound', 'outbound', 'local') THEN v_xml_cdr.direction ELSE 'unclassified' END";
 
         $rows = $query
             ->selectRaw("{$directionSql} AS direction_key")
             ->selectRaw('COUNT(*) AS total')
-            ->selectRaw("SUM(CASE WHEN ({$statusSql}) = 'answered' THEN 1 ELSE 0 END) AS answered")
             ->groupByRaw($directionSql)
             ->get()
             ->keyBy('direction_key');
@@ -337,7 +343,6 @@ class CallDashboardService
                 return [
                     'key' => $direction,
                     'total' => (int) ($row->total ?? 0),
-                    'answered' => (int) ($row->answered ?? 0),
                 ];
             })
             ->values()
@@ -365,13 +370,13 @@ class CallDashboardService
 
     private function timeSeries(Builder $query, Carbon $start, Carbon $end, string $timezone, bool $hourly): array
     {
-        $directionSql = "CASE WHEN v_xml_cdr.direction IN ('inbound', 'outbound', 'local') THEN v_xml_cdr.direction ELSE 'unclassified' END";
+        $resultSql = CallResultClassifier::sql();
 
         // Portable across PostgreSQL and SQLite: group by 15-minute epoch
         // blocks, then map each block to the account timezone in PHP.
         $rows = $query
             ->selectRaw('v_xml_cdr.start_epoch - (v_xml_cdr.start_epoch % 900) AS bucket_epoch')
-            ->selectRaw("{$directionSql} AS direction_key")
+            ->selectRaw("({$resultSql}) AS result_key")
             ->selectRaw('COUNT(*) AS total')
             ->groupByRaw('1, 2')
             ->get();
@@ -381,25 +386,25 @@ class CallDashboardService
         $buckets = $this->generateBuckets($localStart, $localEnd, $hourly);
 
         $seriesMap = [];
-        foreach (self::DIRECTIONS as $direction) {
-            $seriesMap[$direction] = array_fill_keys($buckets, 0);
+        foreach (self::RESULTS as $result) {
+            $seriesMap[$result] = array_fill_keys($buckets, 0);
         }
 
         foreach ($rows as $row) {
             $local = Carbon::createFromTimestamp((int) $row->bucket_epoch, 'UTC')
                 ->setTimezone($timezone ?: 'UTC');
             $bucket = $hourly ? $local->format('Y-m-d H') : $local->format('Y-m-d');
-            $direction = (string) $row->direction_key;
-            if (isset($seriesMap[$direction]) && array_key_exists($bucket, $seriesMap[$direction])) {
-                $seriesMap[$direction][$bucket] += (int) $row->total;
+            $result = (string) $row->result_key;
+            if (isset($seriesMap[$result]) && array_key_exists($bucket, $seriesMap[$result])) {
+                $seriesMap[$result][$bucket] += (int) $row->total;
             }
         }
 
         $series = [];
-        foreach (self::DIRECTIONS as $direction) {
+        foreach (self::RESULTS as $result) {
             $series[] = [
-                'key' => $direction,
-                'data' => array_values($seriesMap[$direction]),
+                'key' => $result,
+                'data' => array_values($seriesMap[$result]),
             ];
         }
 
@@ -445,11 +450,11 @@ class CallDashboardService
         string $nameColumn,
         string $domainUuid
     ): array {
-        $statusSql = CdrStatus::sql();
+        $resultSql = CallResultClassifier::sql();
         $rows = $query
             ->select("v_xml_cdr.{$column} AS uuid")
             ->selectRaw('COUNT(*) AS total')
-            ->selectRaw("SUM(CASE WHEN ({$statusSql}) = 'answered' THEN 1 ELSE 0 END) AS answered")
+            ->selectRaw("SUM(CASE WHEN ({$resultSql}) = ? THEN 1 ELSE 0 END) AS answered", [CallResultClassifier::ANSWERED])
             ->whereNotNull("v_xml_cdr.{$column}")
             ->groupBy("v_xml_cdr.{$column}")
             ->orderByDesc('total')

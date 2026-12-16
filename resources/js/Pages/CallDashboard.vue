@@ -95,18 +95,18 @@
                         </div>
 
                         <div class="min-w-0">
-                            <label class="mb-1 block text-xs font-medium text-gray-600">{{ $t('Outcome') }}</label>
+                            <label class="mb-1 block text-xs font-medium text-gray-600">{{ $t('Result') }}</label>
                             <multiselect
-                                v-model="filterData.status"
-                                :options="statusOptions"
+                                v-model="filterData.result"
+                                :options="resultOptions"
                                 :searchable="false"
                                 :close-on-select="true"
                                 :show-labels="false"
                                 :allow-empty="true"
                                 track-by="value"
                                 label="name"
-                                :placeholder="$t('All statuses')"
-                                :aria-label="$t('Filter by call outcome')"
+                                :placeholder="$t('All results')"
+                                :aria-label="$t('Filter by call result')"
                             ></multiselect>
                         </div>
                     </div>
@@ -136,34 +136,52 @@
                         <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Total calls') }}</p>
                         <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
                         <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatNumber(kpis.total) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Answered') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-emerald-700">{{ formatNumber(kpis.answered) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Unanswered') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-rose-700">{{ formatNumber(kpis.unanswered) }}</p>
+                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('All filtered calls') }) }}</p>
                     </div>
                     <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
                         <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Answer rate') }}</p>
                         <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
                         <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatPercent(kpis.answer_rate) }}</p>
+                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('Answered calls') + ' / ' + $t('Total calls') }) }}</p>
+                    </div>
+                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
+                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Minutes') }}</p>
+                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
+                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatMinutes(kpis.minutes) }}</p>
+                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('All filtered calls') }) }}</p>
                     </div>
                     <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
                         <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Average talk time') }}</p>
                         <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
                         <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatSeconds(kpis.avg_talk_seconds) }}</p>
+                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('Answered calls') }) }}</p>
                     </div>
                     <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
                         <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Average wait time') }}</p>
                         <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
                         <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatSeconds(kpis.avg_wait_seconds) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">
-                            {{ $t('Unique calls: :count', { count: formatNumber(kpis.unique_calls) }) }}
-                        </p>
+                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('Answered calls') }) }}</p>
+                    </div>
+                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
+                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Unique calls') }}</p>
+                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
+                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatNumber(kpis.unique_calls) }}</p>
+                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('All filtered calls') }) }}</p>
+                    </div>
+                </div>
+
+                <div class="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-7">
+                    <div
+                        v-for="row in results"
+                        :key="row.key"
+                        class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200"
+                    >
+                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ resultLabel(row.key) }}</p>
+                        <p v-if="loading" class="mt-2 h-7 w-16 animate-pulse rounded bg-gray-100"></p>
+                        <template v-else>
+                            <p class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatNumber(row.total) }}</p>
+                            <p class="mt-1 text-xs text-gray-500">{{ formatPercent(row.percent) }}</p>
+                        </template>
                     </div>
                 </div>
 
@@ -198,15 +216,35 @@
                     </section>
 
                     <section class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                        <h2 class="mb-4 text-sm font-semibold text-gray-950">{{ $t('By outcome') }}</h2>
+                        <h2 class="mb-4 text-sm font-semibold text-gray-950">{{ $t('By result') }}</h2>
                         <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-gray-500">
                             {{ $t('Loading...') }}
                         </div>
                         <div v-else-if="!hasCalls" class="flex h-64 items-center justify-center text-sm text-gray-500">
                             {{ $t('No calls found for this period.') }}
                         </div>
-                        <div v-else class="h-64">
-                            <Bar :data="statusChartData" :options="statusChartOptions" />
+                        <div v-else class="overflow-x-auto">
+                            <table class="min-w-full divide-y divide-gray-100 text-sm">
+                                <thead class="bg-gray-50">
+                                    <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                                        <th class="px-3 py-2">{{ $t('Result') }}</th>
+                                        <th class="px-3 py-2 text-right">{{ $t('Total') }}</th>
+                                        <th class="px-3 py-2 text-right">%</th>
+                                        <th class="px-3 py-2 text-right">{{ $t('Minutes') }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-gray-100">
+                                    <tr v-for="row in results" :key="row.key" class="hover:bg-gray-50">
+                                        <td class="px-3 py-2 text-gray-900">
+                                            <span class="mr-2 inline-block h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: RESULT_COLORS[row.key] ?? '#9ca3af' }"></span>
+                                            {{ resultLabel(row.key) }}
+                                        </td>
+                                        <td class="px-3 py-2 text-right tabular-nums text-gray-900">{{ formatNumber(row.total) }}</td>
+                                        <td class="px-3 py-2 text-right tabular-nums text-gray-500">{{ formatPercent(row.percent) }}</td>
+                                        <td class="px-3 py-2 text-right tabular-nums text-gray-500">{{ formatMinutes(row.minutes) }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
                         </div>
                     </section>
                 </div>
@@ -232,7 +270,7 @@
                                     <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
                                         <th class="px-5 py-2">{{ $t('Name') }}</th>
                                         <th class="px-3 py-2 text-right">{{ $t('Total') }}</th>
-                                        <th class="px-5 py-2 text-right">{{ $t('Answered') }}</th>
+                                        <th class="px-5 py-2 text-right">{{ $t('Answered calls') }}</th>
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-gray-100">
@@ -246,6 +284,20 @@
                         </div>
                     </section>
                 </div>
+
+                <section class="mt-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
+                    <h2 class="mb-3 text-sm font-semibold text-gray-950">{{ $t('Technical status (FS PBX)') }}</h2>
+                    <div v-if="loading" class="text-sm text-gray-500">{{ $t('Loading...') }}</div>
+                    <div v-else-if="statuses.length === 0" class="text-sm text-gray-500">
+                        {{ $t('No calls found for this period.') }}
+                    </div>
+                    <ul v-else class="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                        <li v-for="row in statuses" :key="row.key" class="flex items-center justify-between border-b border-gray-100 py-1">
+                            <span class="text-gray-600">{{ statusLabel(row.key) }}</span>
+                            <span class="font-medium tabular-nums text-gray-900">{{ formatNumber(row.total) }}</span>
+                        </li>
+                    </ul>
+                </section>
             </div>
         </main>
     </MainLayout>
@@ -292,18 +344,14 @@ const DIRECTION_COLORS = {
     unclassified: '#9ca3af',
 };
 
-const STATUS_COLORS = {
+const RESULT_COLORS = {
     answered: '#10b981',
-    voicemail: '#8b5cf6',
-    no_answer: '#f59e0b',
-    'missed call': '#fb7185',
-    abandoned: '#ef4444',
-    queue_exited: '#0ea5e9',
-    queue_timeout: '#f59e0b',
-    queue_other: '#64748b',
-    callback_requested: '#7c3aed',
     cancelled: '#94a3b8',
-    unknown: '#9ca3af',
+    abandoned: '#ef4444',
+    not_answered: '#fb7185',
+    flow_closed: '#7c3aed',
+    technical_failure: '#f59e0b',
+    other: '#9ca3af',
 };
 
 const directionOptions = [
@@ -312,6 +360,19 @@ const directionOptions = [
     { value: 'local', name: trans('Local') },
     { value: 'unclassified', name: trans('Unclassified') },
 ];
+
+const resultOptions = [
+    { value: null, name: trans('All results') },
+    { value: 'answered', name: trans('Answered calls') },
+    { value: 'cancelled', name: trans('Immediate cancellations') },
+    { value: 'abandoned', name: trans('Abandoned by caller') },
+    { value: 'not_answered', name: trans('Unanswered by team') },
+    { value: 'flow_closed', name: trans('Closed by call flow') },
+    { value: 'technical_failure', name: trans('Technical failures') },
+    { value: 'other', name: trans('Other / review') },
+];
+
+const resultLabel = (key) => resultOptions.find((item) => item.value === key)?.name ?? key;
 
 const statusOptions = [
     { value: 'answered', name: trans('Answered') },
@@ -335,17 +396,23 @@ const defaultDateRange = () => [
     endLocal.clone().endOf('day').toISOString(),
 ];
 
+const emptyResults = () =>
+    resultOptions
+        .filter((item) => item.value !== null)
+        .map((item) => ({ key: item.value, total: 0, percent: null, minutes: 0 }));
+
 const emptyDashboard = () => ({
     period: null,
     kpis: {
         total: 0,
         answered: 0,
-        unanswered: 0,
         answer_rate: null,
+        minutes: 0,
         avg_talk_seconds: null,
         avg_wait_seconds: null,
         unique_calls: 0,
     },
+    results: emptyResults(),
     directions: [],
     statuses: [],
     series: { granularity: 'day', buckets: [], series: [] },
@@ -358,7 +425,7 @@ const filterData = ref({
     call_center_queue_uuid: null,
     ring_group_uuid: null,
     extension_uuid: null,
-    status: null,
+    result: null,
 });
 
 const dashboard = ref(emptyDashboard());
@@ -395,6 +462,8 @@ const handleErrorResponse = (error) => {
 };
 
 const kpis = computed(() => dashboard.value.kpis);
+const results = computed(() => dashboard.value.results ?? []);
+const statuses = computed(() => dashboard.value.statuses ?? []);
 const period = computed(() => dashboard.value.period);
 const hasCalls = computed(() => Number(kpis.value.total) > 0);
 
@@ -440,6 +509,10 @@ const formatSeconds = (value) => {
     if (value === null || value === undefined) return '—';
     return `${Number(value).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
 };
+const formatMinutes = (value) => {
+    if (value === null || value === undefined) return '—';
+    return `${Number(value).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} min`;
+};
 
 const timelineChartData = computed(() => {
     const buckets = dashboard.value.series?.buckets ?? [];
@@ -447,9 +520,9 @@ const timelineChartData = computed(() => {
     return {
         labels: buckets,
         datasets: series.map((item) => ({
-            label: directionLabel(item.key),
+            label: resultLabel(item.key),
             data: item.data,
-            backgroundColor: DIRECTION_COLORS[item.key] ?? '#9ca3af',
+            backgroundColor: RESULT_COLORS[item.key] ?? '#9ca3af',
             stack: 'calls',
             borderRadius: 2,
         })),
@@ -470,21 +543,6 @@ const directionChartData = computed(() => {
     };
 });
 
-const statusChartData = computed(() => {
-    const rows = dashboard.value.statuses ?? [];
-    return {
-        labels: rows.map((row) => statusLabel(row.key)),
-        datasets: [
-            {
-                label: trans('Total'),
-                data: rows.map((row) => row.total),
-                backgroundColor: rows.map((row) => STATUS_COLORS[row.key] ?? '#0891b2'),
-                borderRadius: 2,
-            },
-        ],
-    };
-});
-
 const timelineChartOptions = {
     responsive: true,
     maintainAspectRatio: false,
@@ -500,17 +558,6 @@ const doughnutChartOptions = {
     responsive: true,
     maintainAspectRatio: false,
     plugins: { legend: { position: 'bottom' } },
-};
-
-const statusChartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    indexAxis: 'y',
-    plugins: { legend: { display: false } },
-    scales: {
-        x: { beginAtZero: true, ticks: { precision: 0 } },
-        y: { grid: { display: false } },
-    },
 };
 
 const rankingSections = computed(() => [
@@ -539,7 +586,7 @@ const buildFilterPayload = () => {
         call_center_queue_uuid: filters.call_center_queue_uuid?.value ?? null,
         ring_group_uuid: filters.ring_group_uuid?.value ?? null,
         extension_uuid: filters.extension_uuid?.value ?? null,
-        status: filters.status?.value ?? null,
+        result: filters.result?.value ?? null,
     };
 };
 
@@ -568,7 +615,7 @@ const handleFiltersReset = () => {
         call_center_queue_uuid: null,
         ring_group_uuid: null,
         extension_uuid: null,
-        status: null,
+        result: null,
     };
     fetchData();
 };

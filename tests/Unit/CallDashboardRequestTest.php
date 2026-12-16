@@ -33,14 +33,14 @@ class CallDashboardRequestTest extends TestCase
                 'call_center_queue_uuid' => '11111111-1111-4111-8111-111111111111',
                 'ring_group_uuid' => '22222222-2222-4222-8222-222222222222',
                 'extension_uuid' => '33333333-3333-4333-8333-333333333333',
-                'status' => 'missed call',
+                'result' => 'abandoned',
             ],
         ], (new CallDashboardRequest())->rules());
 
         $this->assertTrue($validator->passes(), $validator->errors()->toJson());
 
         $emptyValidator = Validator::make([
-            'filter' => ['dateRange' => null, 'direction' => null, 'status' => null],
+            'filter' => ['dateRange' => null, 'direction' => null, 'result' => null],
         ], (new CallDashboardRequest())->rules());
         $this->assertTrue($emptyValidator->passes());
     }
@@ -54,7 +54,7 @@ class CallDashboardRequestTest extends TestCase
                 'call_center_queue_uuid' => 'not-a-uuid',
                 'ring_group_uuid' => 'not-a-uuid',
                 'extension_uuid' => 'not-a-uuid',
-                'status' => 'unknown-status',
+                'result' => 'unknown-result',
             ],
         ], (new CallDashboardRequest())->rules());
 
@@ -65,7 +65,7 @@ class CallDashboardRequestTest extends TestCase
             'filter.call_center_queue_uuid',
             'filter.ring_group_uuid',
             'filter.extension_uuid',
-            'filter.status',
+            'filter.result',
         ] as $field) {
             $this->assertTrue($validator->errors()->has($field), $field);
         }
