@@ -43,7 +43,7 @@ class CallDashboardRequest extends FormRequest
             'filter.call_center_queue_uuid' => ['sometimes', 'nullable', 'uuid'],
             'filter.ring_group_uuid' => ['sometimes', 'nullable', 'uuid'],
             'filter.extension_uuid' => ['sometimes', 'nullable', 'uuid'],
-            'filter.status' => ['sometimes', 'nullable', 'string', Rule::in(CallDashboardService::STATUS_FILTERS)],
+            'filter.result' => ['sometimes', 'nullable', 'string', Rule::in(CallDashboardService::RESULTS)],
         ];
     }
 
@@ -65,7 +65,7 @@ class CallDashboardRequest extends FormRequest
             'filter.call_center_queue_uuid' => __('Queue'),
             'filter.ring_group_uuid' => __('Ring group'),
             'filter.extension_uuid' => __('Extension'),
-            'filter.status' => __('Outcome'),
+            'filter.result' => __('Result'),
         ];
     }
 }
