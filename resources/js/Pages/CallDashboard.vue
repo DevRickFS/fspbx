@@ -143,15 +143,13 @@
                             :key="card.key"
                             class="flex h-full min-w-0 flex-col rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200"
                         >
-                            <div class="flex items-center gap-3">
-                                <span
-                                    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
-                                    :style="{ backgroundColor: card.background }"
-                                >
-                                    <component :is="card.icon" class="h-5 w-5" :style="{ color: card.color }" aria-hidden="true" />
-                                </span>
-                                <p class="text-xs font-semibold uppercase tracking-wide text-gray-600">{{ card.title }}</p>
-                            </div>
+                            <PanelHeader
+                                as="p"
+                                :icon="card.icon"
+                                :title="card.title"
+                                :color="card.color"
+                                :background="card.background"
+                            />
                             <template v-if="loading">
                                 <div class="mt-4 h-8 w-24 animate-pulse rounded bg-gray-100"></div>
                                 <div class="mt-3 space-y-2">
@@ -180,15 +178,13 @@
                             :key="card.key"
                             class="flex h-full min-w-0 flex-col rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200"
                         >
-                            <div class="flex items-center gap-3">
-                                <span
-                                    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
-                                    :style="{ backgroundColor: card.background }"
-                                >
-                                    <component :is="card.icon" class="h-5 w-5" :style="{ color: card.color }" aria-hidden="true" />
-                                </span>
-                                <p class="text-xs font-semibold uppercase tracking-wide text-gray-600">{{ card.title }}</p>
-                            </div>
+                            <PanelHeader
+                                as="p"
+                                :icon="card.icon"
+                                :title="card.title"
+                                :color="card.color"
+                                :background="card.background"
+                            />
                             <template v-if="loading">
                                 <div class="mt-4 h-8 w-20 animate-pulse rounded bg-gray-100"></div>
                                 <div class="mt-3 space-y-2">
@@ -207,37 +203,77 @@
                 </section>
 
                 <section class="mb-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                    <div class="mb-4 flex items-baseline justify-between gap-3">
-                        <h2 class="text-sm font-semibold text-gray-950">{{ $t('Calls over time') }}</h2>
+                    <PanelHeader
+                        class="mb-4"
+                        :icon="ChartBarIcon"
+                        :title="$t('Calls over time')"
+                        color="#047857"
+                        background="#d1fae5"
+                    >
                         <span v-if="loaded && period" class="text-xs text-gray-500">{{ periodLabel }}</span>
-                    </div>
+                    </PanelHeader>
                     <div v-if="loading" class="flex h-72 items-center justify-center text-sm text-gray-500">
                         {{ $t('Loading...') }}
                     </div>
                     <div v-else-if="!hasCalls" class="flex h-72 items-center justify-center text-sm text-gray-500">
                         {{ $t('No calls found for this period.') }}
                     </div>
-                    <div v-else class="h-72">
-                        <Bar :data="timelineChartData" :options="timelineChartOptions" />
-                    </div>
+                    <template v-else>
+                        <div class="mb-4">
+                            <p class="text-3xl font-bold leading-none tabular-nums" style="color: #047857">{{ formatNumber(timelineSummary.total) }}</p>
+                            <div class="mt-3 space-y-0.5 text-xs text-gray-500">
+                                <p>{{ timelineSummary.averageLine }}</p>
+                                <p v-if="timelineSummary.peakLine">{{ timelineSummary.peakLine }}</p>
+                            </div>
+                        </div>
+                        <div class="h-72">
+                            <Bar :data="timelineChartData" :options="timelineChartOptions" />
+                        </div>
+                    </template>
                 </section>
 
                 <div class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
                     <section class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                        <h2 class="mb-4 text-sm font-semibold text-gray-950">{{ $t('By direction') }}</h2>
+                        <PanelHeader
+                            class="mb-4"
+                            :icon="ArrowsRightLeftIcon"
+                            :title="$t('By direction')"
+                            color="#0369a1"
+                            background="#e0f2fe"
+                        />
                         <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-gray-500">
                             {{ $t('Loading...') }}
                         </div>
                         <div v-else-if="!hasCalls" class="flex h-64 items-center justify-center text-sm text-gray-500">
                             {{ $t('No calls found for this period.') }}
                         </div>
-                        <div v-else class="h-64">
-                            <Doughnut :data="directionChartData" :options="doughnutChartOptions" />
+                        <div v-else class="flex flex-col items-center gap-6 sm:flex-row">
+                            <div class="relative mx-auto h-64 w-full max-w-xs sm:mx-0">
+                                <Doughnut :data="directionChartData" :options="doughnutChartOptions" />
+                                <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                                    <p class="text-3xl font-bold leading-none tabular-nums text-gray-900">{{ formatNumber(directionTotal) }}</p>
+                                    <p class="mt-1 text-xs text-gray-500">{{ $t('calls') }}</p>
+                                </div>
+                            </div>
+                            <ul class="w-full space-y-2 sm:flex-1">
+                                <li v-for="row in directionRows" :key="row.key" class="flex items-center gap-2 text-sm">
+                                    <span class="h-2.5 w-2.5 shrink-0 rounded-full" :style="{ backgroundColor: DIRECTION_COLORS[row.key] ?? '#9ca3af' }"></span>
+                                    <span class="min-w-0 flex-1 truncate text-gray-700">{{ directionLabel(row.key) }}</span>
+                                    <span class="tabular-nums font-semibold text-gray-900">{{ formatNumber(row.total) }}</span>
+                                    <span class="w-14 text-right tabular-nums text-gray-500">{{ formatPercent(row.percent) }}</span>
+                                </li>
+                            </ul>
                         </div>
                     </section>
 
                     <section class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                        <h2 class="mb-4 text-sm font-semibold text-gray-950">{{ $t('By result') }}</h2>
+                        <PanelHeader
+                            class="mb-4"
+                            :icon="ChartPieIcon"
+                            :title="$t('By result')"
+                            color="#4338ca"
+                            background="#e0e7ff"
+                        />
                         <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-gray-500">
                             {{ $t('Loading...') }}
                         </div>
@@ -271,7 +307,13 @@
                 </div>
 
                 <section class="mb-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                    <h2 class="mb-4 text-sm font-semibold text-gray-950">{{ $t('Other / review - by reason') }}</h2>
+                    <PanelHeader
+                        class="mb-4"
+                        :icon="ExclamationTriangleIcon"
+                        :title="$t('Other / review - by reason')"
+                        color="#b45309"
+                        background="#fef3c7"
+                    />
                     <div v-if="loading" class="flex h-32 items-center justify-center text-sm text-gray-500">
                         {{ $t('Loading...') }}
                     </div>
@@ -310,31 +352,35 @@
                     <section
                         v-for="section in rankingSections"
                         :key="section.key"
-                        class="overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-gray-200"
+                        class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200"
                     >
-                        <div class="border-b border-gray-100 px-5 py-3">
-                            <h2 class="text-sm font-semibold text-gray-950">{{ section.title }}</h2>
-                        </div>
-                        <div v-if="loading" class="px-5 py-8 text-center text-sm text-gray-500">
+                        <PanelHeader
+                            class="mb-4"
+                            :icon="section.icon"
+                            :title="section.title"
+                            :color="section.color"
+                            :background="section.background"
+                        />
+                        <div v-if="loading" class="py-8 text-center text-sm text-gray-500">
                             {{ $t('Loading...') }}
                         </div>
-                        <div v-else-if="section.rows.length === 0" class="px-5 py-8 text-center text-sm text-gray-500">
+                        <div v-else-if="section.rows.length === 0" class="py-8 text-center text-sm text-gray-500">
                             {{ $t('No calls found for this period.') }}
                         </div>
                         <div v-else class="overflow-x-auto">
                             <table class="min-w-full divide-y divide-gray-100 text-sm">
                                 <thead class="bg-gray-50">
                                     <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
-                                        <th class="px-5 py-2">{{ $t('Name') }}</th>
+                                        <th class="px-3 py-2">{{ $t('Name') }}</th>
                                         <th class="px-3 py-2 text-right">{{ $t('Total') }}</th>
-                                        <th class="px-5 py-2 text-right">{{ $t('Answered calls') }}</th>
+                                        <th class="px-3 py-2 text-right">{{ $t('Answered calls') }}</th>
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-gray-100">
                                     <tr v-for="row in section.rows" :key="row.uuid" class="hover:bg-gray-50">
-                                        <td class="max-w-xs truncate px-5 py-2 text-gray-900" :title="row.label">{{ row.label }}</td>
+                                        <td class="max-w-xs truncate px-3 py-2 text-gray-900" :title="row.label">{{ row.label }}</td>
                                         <td class="px-3 py-2 text-right tabular-nums text-gray-900">{{ formatNumber(row.total) }}</td>
-                                        <td class="px-5 py-2 text-right tabular-nums text-gray-500">{{ formatNumber(row.answered) }}</td>
+                                        <td class="px-3 py-2 text-right tabular-nums text-gray-500">{{ formatNumber(row.answered) }}</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -343,7 +389,13 @@
                 </div>
 
                 <section class="mt-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                    <h2 class="mb-3 text-sm font-semibold text-gray-950">{{ $t('Technical status (FS PBX)') }}</h2>
+                    <PanelHeader
+                        class="mb-4"
+                        :icon="WrenchScrewdriverIcon"
+                        :title="$t('Technical status (FS PBX)')"
+                        color="#374151"
+                        background="#e5e7eb"
+                    />
                     <div v-if="loading" class="text-sm text-gray-500">{{ $t('Loading...') }}</div>
                     <div v-else-if="statuses.length === 0" class="text-sm text-gray-500">
                         {{ $t('No calls found for this period.') }}
@@ -361,7 +413,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, defineComponent, h, onMounted, ref } from 'vue';
 import axios from 'axios';
 import moment from 'moment-timezone';
 import Multiselect from 'vue-multiselect';
@@ -377,6 +429,7 @@ import {
     Tooltip,
 } from 'chart.js';
 import {
+    ArrowsRightLeftIcon,
     ChartBarIcon,
     ChartPieIcon,
     ChatBubbleLeftRightIcon,
@@ -385,12 +438,15 @@ import {
     ExclamationCircleIcon,
     ExclamationTriangleIcon,
     FingerPrintIcon,
+    IdentificationIcon,
     NoSymbolIcon,
     PauseCircleIcon,
     PhoneIcon,
     PhoneXMarkIcon,
     QuestionMarkCircleIcon,
+    QueueListIcon,
     StopCircleIcon,
+    WrenchScrewdriverIcon,
 } from '@heroicons/vue/24/outline';
 import { currentLocale, trans } from '@i18n';
 import MainLayout from '../Layouts/MainLayout.vue';
@@ -398,6 +454,33 @@ import DatePicker from './components/general/DatePicker.vue';
 import Notification from './components/notifications/Notification.vue';
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
+
+const PanelHeader = defineComponent({
+    name: 'PanelHeader',
+    props: {
+        icon: { type: [Object, Function], required: true },
+        title: { type: String, required: true },
+        color: { type: String, required: true },
+        background: { type: String, required: true },
+        as: { type: String, default: 'h2' },
+    },
+    setup(props, { slots }) {
+        return () => h('div', { class: 'flex items-center gap-3' }, [
+            h('span', {
+                class: 'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg',
+                style: { backgroundColor: props.background },
+            }, [
+                h(props.icon, {
+                    class: 'h-5 w-5',
+                    style: { color: props.color },
+                    'aria-hidden': 'true',
+                }),
+            ]),
+            h(props.as, { class: 'text-xs font-semibold uppercase tracking-wide text-gray-600' }, props.title),
+            slots.default ? h('div', { class: 'ml-auto flex min-w-0 items-center gap-2' }, slots.default()) : null,
+        ]);
+    },
+});
 
 const props = defineProps({
     startPeriod: String,
@@ -848,25 +931,78 @@ const formatMinutes = (value) => {
     if (value === null || value === undefined) return '—';
     return `${formatDecimal(value)} min`;
 };
+const formatAverage = (value) => new Intl.NumberFormat(activeLocale(), {
+    maximumFractionDigits: 1,
+}).format(Number(value ?? 0));
+
+const timelineBuckets = computed(() => dashboard.value.series?.buckets ?? []);
+const timelineSeries = computed(() => dashboard.value.series?.series ?? []);
+const timelineHourly = computed(() => dashboard.value.series?.granularity === 'hour');
+
+const timelineBucketTotals = computed(() => timelineBuckets.value.map((_, index) => (
+    timelineSeries.value.reduce((sum, item) => sum + Number(item.data?.[index] ?? 0), 0)
+)));
+
+const timelineSummary = computed(() => {
+    const totals = timelineBucketTotals.value;
+    const total = totals.reduce((sum, value) => sum + value, 0);
+    const averageText = formatAverage(totals.length > 0 ? total / totals.length : 0);
+    const averageLine = timelineHourly.value
+        ? trans('Average: :value per hour', { value: averageText })
+        : trans('Average: :value per day', { value: averageText });
+
+    let peakIndex = -1;
+    let peakTotal = 0;
+    totals.forEach((value, index) => {
+        if (value > peakTotal) {
+            peakTotal = value;
+            peakIndex = index;
+        }
+    });
+
+    const peakLine = peakIndex >= 0
+        ? trans('Peak: :period (:total)', {
+            period: formatBucketLabel(timelineBuckets.value[peakIndex], timelineHourly.value),
+            total: formatNumber(peakTotal),
+        })
+        : '';
+
+    return { total, averageLine, peakLine };
+});
 
 const timelineChartData = computed(() => {
-    const buckets = dashboard.value.series?.buckets ?? [];
-    const series = dashboard.value.series?.series ?? [];
-    const hourly = dashboard.value.series?.granularity === 'hour';
-    return {
-        labels: buckets.map((bucket) => formatBucketLabel(bucket, hourly)),
-        datasets: series.map((item) => ({
+    const buckets = timelineBuckets.value;
+    const hourly = timelineHourly.value;
+    const datasets = timelineSeries.value
+        .filter((item) => (item.data ?? []).reduce((sum, value) => sum + Number(value ?? 0), 0) > 0)
+        .map((item) => ({
             label: resultLabel(item.key),
-            data: item.data,
+            data: item.data ?? [],
             backgroundColor: RESULT_COLORS[item.key] ?? '#9ca3af',
             stack: 'calls',
-            borderRadius: 2,
-        })),
+            borderRadius: 4,
+            maxBarThickness: 32,
+        }));
+
+    return {
+        labels: buckets.map((bucket) => formatBucketLabel(bucket, hourly)),
+        datasets,
     };
 });
 
+const directionRows = computed(() => {
+    const rows = (dashboard.value.directions ?? []).filter((row) => Number(row.total) > 0);
+    const total = rows.reduce((sum, row) => sum + Number(row.total), 0);
+    return rows.map((row) => ({
+        ...row,
+        percent: total > 0 ? Number(row.total) / total : null,
+    }));
+});
+
+const directionTotal = computed(() => directionRows.value.reduce((sum, row) => sum + Number(row.total), 0));
+
 const directionChartData = computed(() => {
-    const rows = dashboard.value.directions ?? [];
+    const rows = directionRows.value;
     return {
         labels: rows.map((row) => directionLabel(row.key)),
         datasets: [
@@ -879,38 +1015,117 @@ const directionChartData = computed(() => {
     };
 });
 
-const timelineChartOptions = {
+const chartTooltipBase = () => ({
+    backgroundColor: '#111827',
+    titleColor: '#FFFFFF',
+    bodyColor: '#F9FAFB',
+    footerColor: '#E5E7EB',
+    borderColor: '#111827',
+    padding: 10,
+    cornerRadius: 6,
+    displayColors: true,
+    usePointStyle: true,
+    boxWidth: 8,
+    boxHeight: 8,
+});
+
+const timelineChartOptions = computed(() => ({
     responsive: true,
     maintainAspectRatio: false,
     interaction: { mode: 'index', intersect: false },
-    plugins: { legend: { position: 'bottom' } },
-    scales: {
-        x: { stacked: true, grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true } },
-        y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
+    plugins: {
+        legend: {
+            position: 'bottom',
+            labels: {
+                usePointStyle: true,
+                pointStyle: 'circle',
+                boxWidth: 8,
+                boxHeight: 8,
+                padding: 16,
+                color: '#6B7280',
+                font: { family: 'Nunito, sans-serif', size: 12 },
+            },
+        },
+        tooltip: {
+            ...chartTooltipBase(),
+            filter: (item) => Number(item.raw ?? 0) > 0,
+            callbacks: {
+                label: (context) => `${context.dataset.label}: ${formatNumber(context.parsed.y)}`,
+                footer: (items) => trans('Total: :total', {
+                    total: formatNumber(items.reduce((sum, item) => sum + Number(item.raw ?? 0), 0)),
+                }),
+            },
+        },
     },
-};
+    scales: {
+        x: {
+            stacked: true,
+            grid: { display: false },
+            border: { display: false },
+            ticks: {
+                color: '#6B7280',
+                maxRotation: 0,
+                autoSkip: true,
+                font: { family: 'Nunito, sans-serif', size: 12 },
+            },
+        },
+        y: {
+            stacked: true,
+            beginAtZero: true,
+            grid: { color: '#E5E7EB', drawTicks: false },
+            border: { display: false },
+            ticks: {
+                precision: 0,
+                color: '#6B7280',
+                padding: 8,
+                font: { family: 'Nunito, sans-serif', size: 12 },
+            },
+        },
+    },
+}));
 
-const doughnutChartOptions = {
+const doughnutChartOptions = computed(() => ({
     responsive: true,
     maintainAspectRatio: false,
-    plugins: { legend: { position: 'bottom' } },
-};
+    cutout: '70%',
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            ...chartTooltipBase(),
+            callbacks: {
+                label: (context) => {
+                    const percent = directionRows.value[context.dataIndex]?.percent;
+                    return `${context.label}: ${formatNumber(context.parsed)} (${formatPercent(percent)})`;
+                },
+            },
+        },
+    },
+}));
 
 const rankingSections = computed(() => [
     {
         key: 'queues',
         title: trans('Top queues'),
         rows: dashboard.value.rankings?.queues ?? [],
+        icon: QueueListIcon,
+        color: '#0369a1',
+        background: '#e0f2fe',
     },
     {
         key: 'ring_groups',
         title: trans('Top ring groups'),
         rows: dashboard.value.rankings?.ring_groups ?? [],
+        icon: PhoneIcon,
+        color: '#047857',
+        background: '#d1fae5',
     },
     {
         key: 'extensions',
         title: trans('Top extensions'),
         rows: dashboard.value.rankings?.extensions ?? [],
+        icon: IdentificationIcon,
+        color: '#6d28d9',
+        background: '#ede9fe',
     },
 ]);
 
