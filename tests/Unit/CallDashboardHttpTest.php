@@ -185,6 +185,9 @@ class CallDashboardHttpTest extends TestCase
             ->assertJsonPath('kpis.total', 2)
             ->assertJsonPath('kpis.answered', 2)
             ->assertJsonPath('period.granularity', 'day');
+        $this->assertSame([10], $response->json('series.hour_of_day.buckets'));
+        $this->assertEqualsWithDelta(90.0, $response->json('series.hour_of_day.avg_talk_seconds.0'), 0.0001);
+        $this->assertEqualsWithDelta(90.0, $response->json('series.avg_talk_seconds.1'), 0.0001);
 
         $this->withSession([
             'domain_uuid' => self::DOMAIN,
