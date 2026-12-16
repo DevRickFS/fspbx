@@ -196,7 +196,7 @@
     "API token is missing.": "O token de API não foi informado.",
     "Abandoned": "Abandonada",
     "Abandoned Calls": "Chamadas abandonadas",
-    "Abandoned by caller": "Abandonadas pelo Cidadão",
+    "Abandoned by caller": "Abandonadas pelo Chamador",
     "Abandoned call removal delay must be a whole number.": "O atraso para remover chamadas abandonadas deve ser um número inteiro.",
     "Abandoned call removal delay must be at least 0 seconds.": "O atraso para remover chamadas abandonadas deve ser de pelo menos 0 segundos.",
     "Abandoned call removal delay must not be greater than 86400 seconds.": "O atraso para remover chamadas abandonadas não deve exceder 86400 segundos.",
