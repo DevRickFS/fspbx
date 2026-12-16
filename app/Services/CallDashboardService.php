@@ -128,6 +128,10 @@ class CallDashboardService
                 'minutes' => $summary['minutes'],
                 'avg_talk_seconds' => $summary['avg_talk_seconds'],
                 'avg_wait_seconds' => $summary['avg_wait_seconds'],
+                'min_talk_seconds' => $summary['min_talk_seconds'],
+                'max_talk_seconds' => $summary['max_talk_seconds'],
+                'min_wait_seconds' => $summary['min_wait_seconds'],
+                'max_wait_seconds' => $summary['max_wait_seconds'],
                 'unique_calls' => $uniqueCalls,
             ],
             'results' => $summary['results'],
@@ -451,6 +455,10 @@ class CallDashboardService
             ->selectRaw('COALESCE(SUM(v_xml_cdr.billsec), 0) AS billsec_sum')
             ->selectRaw('AVG(v_xml_cdr.billsec) AS avg_billsec')
             ->selectRaw('AVG(v_xml_cdr.waitsec) AS avg_waitsec')
+            ->selectRaw('MIN(v_xml_cdr.billsec) AS min_billsec')
+            ->selectRaw('MAX(v_xml_cdr.billsec) AS max_billsec')
+            ->selectRaw('MIN(v_xml_cdr.waitsec) AS min_waitsec')
+            ->selectRaw('MAX(v_xml_cdr.waitsec) AS max_waitsec')
             ->groupByRaw("({$resultSql})")
             ->get()
             ->keyBy('result_key');
@@ -480,6 +488,18 @@ class CallDashboardService
                 : null,
             'avg_wait_seconds' => $answeredRow && $answeredRow->avg_waitsec !== null
                 ? (float) $answeredRow->avg_waitsec
+                : null,
+            'min_talk_seconds' => $answeredRow && $answeredRow->min_billsec !== null
+                ? (int) $answeredRow->min_billsec
+                : null,
+            'max_talk_seconds' => $answeredRow && $answeredRow->max_billsec !== null
+                ? (int) $answeredRow->max_billsec
+                : null,
+            'min_wait_seconds' => $answeredRow && $answeredRow->min_waitsec !== null
+                ? (int) $answeredRow->min_waitsec
+                : null,
+            'max_wait_seconds' => $answeredRow && $answeredRow->max_waitsec !== null
+                ? (int) $answeredRow->max_waitsec
                 : null,
             'results' => $results,
         ];

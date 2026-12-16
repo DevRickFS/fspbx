@@ -132,92 +132,148 @@
                     </div>
                 </section>
 
-                <div class="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Total calls') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatNumber(kpis.total) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('All filtered calls') }) }}</p>
+                <section class="mb-6">
+                    <h2 class="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                        <ChartBarIcon class="h-4 w-4" aria-hidden="true" />
+                        <span>{{ $t('Performance') }}</span>
+                    </h2>
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        <div
+                            v-for="card in performanceCards"
+                            :key="card.key"
+                            class="flex h-full min-w-0 flex-col rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200"
+                        >
+                            <PanelHeader
+                                as="p"
+                                :icon="card.icon"
+                                :title="card.title"
+                                :color="card.color"
+                                :background="card.background"
+                            />
+                            <template v-if="loading">
+                                <div class="mt-4 h-8 w-24 animate-pulse rounded bg-gray-100"></div>
+                                <div class="mt-3 space-y-2">
+                                    <div class="h-3 w-32 animate-pulse rounded bg-gray-100"></div>
+                                    <div class="h-3 w-24 animate-pulse rounded bg-gray-100"></div>
+                                </div>
+                            </template>
+                            <template v-else>
+                                <p class="mt-4 text-3xl font-bold leading-none tabular-nums" :style="{ color: card.color }">{{ card.value }}</p>
+                                <div v-if="card.lines.length" class="mt-3 space-y-0.5 text-xs text-gray-500">
+                                    <p v-for="(line, index) in card.lines" :key="index">{{ line }}</p>
+                                </div>
+                            </template>
+                        </div>
                     </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Answer rate') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatPercent(kpis.answer_rate) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('Answered calls') + ' / ' + $t('Total calls') }) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Minutes') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatMinutes(kpis.minutes) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('All filtered calls') }) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Average talk time') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatSeconds(kpis.avg_talk_seconds) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('Answered calls') }) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Average wait time') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatSeconds(kpis.avg_wait_seconds) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('Answered calls') }) }}</p>
-                    </div>
-                    <div class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200">
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ $t('Unique calls') }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-20 animate-pulse rounded bg-gray-100"></p>
-                        <p v-else class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatNumber(kpis.unique_calls) }}</p>
-                        <p class="mt-1 text-xs text-gray-500">{{ $t('Base: :base', { base: $t('All filtered calls') }) }}</p>
-                    </div>
-                </div>
+                </section>
 
-                <div class="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-7">
-                    <div
-                        v-for="row in results"
-                        :key="row.key"
-                        class="rounded-lg bg-white p-4 shadow-sm ring-1 ring-gray-200"
-                    >
-                        <p class="text-xs font-medium uppercase tracking-wide text-gray-500">{{ resultLabel(row.key) }}</p>
-                        <p v-if="loading" class="mt-2 h-7 w-16 animate-pulse rounded bg-gray-100"></p>
-                        <template v-else>
-                            <p class="mt-2 text-2xl font-semibold tabular-nums text-gray-950">{{ formatNumber(row.total) }}</p>
-                            <p class="mt-1 text-xs text-gray-500">{{ formatPercent(row.percent) }}</p>
-                        </template>
+                <section class="mb-6">
+                    <h2 class="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                        <ChartPieIcon class="h-4 w-4" aria-hidden="true" />
+                        <span>{{ $t('Results') }}</span>
+                    </h2>
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        <div
+                            v-for="card in resultCards"
+                            :key="card.key"
+                            class="flex h-full min-w-0 flex-col rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200"
+                        >
+                            <PanelHeader
+                                as="p"
+                                :icon="card.icon"
+                                :title="card.title"
+                                :color="card.color"
+                                :background="card.background"
+                            />
+                            <template v-if="loading">
+                                <div class="mt-4 h-8 w-20 animate-pulse rounded bg-gray-100"></div>
+                                <div class="mt-3 space-y-2">
+                                    <div class="h-3 w-24 animate-pulse rounded bg-gray-100"></div>
+                                    <div class="h-3 w-16 animate-pulse rounded bg-gray-100"></div>
+                                </div>
+                            </template>
+                            <template v-else>
+                                <p class="mt-4 text-3xl font-bold leading-none tabular-nums" :style="{ color: card.color }">{{ card.value }}</p>
+                                <div v-if="card.lines.length" class="mt-3 space-y-0.5 text-xs text-gray-500">
+                                    <p v-for="(line, index) in card.lines" :key="index">{{ line }}</p>
+                                </div>
+                            </template>
+                        </div>
                     </div>
-                </div>
+                </section>
 
                 <section class="mb-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                    <div class="mb-4 flex items-baseline justify-between gap-3">
-                        <h2 class="text-sm font-semibold text-gray-950">{{ $t('Calls over time') }}</h2>
+                    <PanelHeader
+                        class="mb-4"
+                        :icon="ChartBarIcon"
+                        :title="$t('Calls over time')"
+                        color="#047857"
+                        background="#d1fae5"
+                    >
                         <span v-if="loaded && period" class="text-xs text-gray-500">{{ periodLabel }}</span>
-                    </div>
+                    </PanelHeader>
                     <div v-if="loading" class="flex h-72 items-center justify-center text-sm text-gray-500">
                         {{ $t('Loading...') }}
                     </div>
                     <div v-else-if="!hasCalls" class="flex h-72 items-center justify-center text-sm text-gray-500">
                         {{ $t('No calls found for this period.') }}
                     </div>
-                    <div v-else class="h-72">
-                        <Bar :data="timelineChartData" :options="timelineChartOptions" />
-                    </div>
+                    <template v-else>
+                        <div class="mb-4">
+                            <p class="text-3xl font-bold leading-none tabular-nums" style="color: #047857">{{ formatNumber(timelineSummary.total) }}</p>
+                            <div class="mt-3 space-y-0.5 text-xs text-gray-500">
+                                <p>{{ timelineSummary.averageLine }}</p>
+                                <p v-if="timelineSummary.peakLine">{{ timelineSummary.peakLine }}</p>
+                            </div>
+                        </div>
+                        <div class="h-72">
+                            <Bar :data="timelineChartData" :options="timelineChartOptions" />
+                        </div>
+                    </template>
                 </section>
 
                 <div class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
                     <section class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                        <h2 class="mb-4 text-sm font-semibold text-gray-950">{{ $t('By direction') }}</h2>
+                        <PanelHeader
+                            class="mb-4"
+                            :icon="ArrowsRightLeftIcon"
+                            :title="$t('By direction')"
+                            color="#0369a1"
+                            background="#e0f2fe"
+                        />
                         <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-gray-500">
                             {{ $t('Loading...') }}
                         </div>
                         <div v-else-if="!hasCalls" class="flex h-64 items-center justify-center text-sm text-gray-500">
                             {{ $t('No calls found for this period.') }}
                         </div>
-                        <div v-else class="h-64">
-                            <Doughnut :data="directionChartData" :options="doughnutChartOptions" />
+                        <div v-else class="flex flex-col items-center gap-6 sm:flex-row">
+                            <div class="relative mx-auto h-64 w-full max-w-xs sm:mx-0">
+                                <Doughnut :data="directionChartData" :options="doughnutChartOptions" />
+                                <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                                    <p class="text-3xl font-bold leading-none tabular-nums text-gray-900">{{ formatNumber(directionTotal) }}</p>
+                                    <p class="mt-1 text-xs text-gray-500">{{ $t('calls') }}</p>
+                                </div>
+                            </div>
+                            <ul class="w-full space-y-2 sm:flex-1">
+                                <li v-for="row in directionRows" :key="row.key" class="flex items-center gap-2 text-sm">
+                                    <span class="h-2.5 w-2.5 shrink-0 rounded-[3px]" :style="{ backgroundColor: DIRECTION_COLORS[row.key] ?? '#9ca3af' }"></span>
+                                    <span class="min-w-0 flex-1 truncate text-gray-700">{{ directionLabel(row.key) }}</span>
+                                    <span class="tabular-nums font-semibold text-gray-900">{{ formatNumber(row.total) }}</span>
+                                    <span class="w-14 text-right tabular-nums text-gray-500">{{ formatPercent(row.percent) }}</span>
+                                </li>
+                            </ul>
                         </div>
                     </section>
 
                     <section class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                        <h2 class="mb-4 text-sm font-semibold text-gray-950">{{ $t('By result') }}</h2>
+                        <PanelHeader
+                            class="mb-4"
+                            :icon="ChartPieIcon"
+                            :title="$t('By result')"
+                            color="#4338ca"
+                            background="#e0e7ff"
+                        />
                         <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-gray-500">
                             {{ $t('Loading...') }}
                         </div>
@@ -237,7 +293,7 @@
                                 <tbody class="divide-y divide-gray-100">
                                     <tr v-for="row in results" :key="row.key" class="hover:bg-gray-50">
                                         <td class="px-3 py-2 text-gray-900">
-                                            <span class="mr-2 inline-block h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: RESULT_COLORS[row.key] ?? '#9ca3af' }"></span>
+                                            <span class="mr-2 inline-block h-2.5 w-2.5 rounded-[3px]" :style="{ backgroundColor: RESULT_COLORS[row.key] ?? '#9ca3af' }"></span>
                                             {{ resultLabel(row.key) }}
                                         </td>
                                         <td class="px-3 py-2 text-right tabular-nums text-gray-900">{{ formatNumber(row.total) }}</td>
@@ -251,7 +307,13 @@
                 </div>
 
                 <section class="mb-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                    <h2 class="mb-4 text-sm font-semibold text-gray-950">{{ $t('Other / review - by reason') }}</h2>
+                    <PanelHeader
+                        class="mb-4"
+                        :icon="ExclamationTriangleIcon"
+                        :title="$t('Other / review - by reason')"
+                        color="#b45309"
+                        background="#fef3c7"
+                    />
                     <div v-if="loading" class="flex h-32 items-center justify-center text-sm text-gray-500">
                         {{ $t('Loading...') }}
                     </div>
@@ -290,31 +352,35 @@
                     <section
                         v-for="section in rankingSections"
                         :key="section.key"
-                        class="overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-gray-200"
+                        class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200"
                     >
-                        <div class="border-b border-gray-100 px-5 py-3">
-                            <h2 class="text-sm font-semibold text-gray-950">{{ section.title }}</h2>
-                        </div>
-                        <div v-if="loading" class="px-5 py-8 text-center text-sm text-gray-500">
+                        <PanelHeader
+                            class="mb-4"
+                            :icon="section.icon"
+                            :title="section.title"
+                            :color="section.color"
+                            :background="section.background"
+                        />
+                        <div v-if="loading" class="py-8 text-center text-sm text-gray-500">
                             {{ $t('Loading...') }}
                         </div>
-                        <div v-else-if="section.rows.length === 0" class="px-5 py-8 text-center text-sm text-gray-500">
+                        <div v-else-if="section.rows.length === 0" class="py-8 text-center text-sm text-gray-500">
                             {{ $t('No calls found for this period.') }}
                         </div>
                         <div v-else class="overflow-x-auto">
                             <table class="min-w-full divide-y divide-gray-100 text-sm">
                                 <thead class="bg-gray-50">
                                     <tr class="text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
-                                        <th class="px-5 py-2">{{ $t('Name') }}</th>
+                                        <th class="px-3 py-2">{{ $t('Name') }}</th>
                                         <th class="px-3 py-2 text-right">{{ $t('Total') }}</th>
-                                        <th class="px-5 py-2 text-right">{{ $t('Answered calls') }}</th>
+                                        <th class="px-3 py-2 text-right">{{ $t('Answered calls') }}</th>
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-gray-100">
                                     <tr v-for="row in section.rows" :key="row.uuid" class="hover:bg-gray-50">
-                                        <td class="max-w-xs truncate px-5 py-2 text-gray-900" :title="row.label">{{ row.label }}</td>
+                                        <td class="max-w-xs truncate px-3 py-2 text-gray-900" :title="row.label">{{ row.label }}</td>
                                         <td class="px-3 py-2 text-right tabular-nums text-gray-900">{{ formatNumber(row.total) }}</td>
-                                        <td class="px-5 py-2 text-right tabular-nums text-gray-500">{{ formatNumber(row.answered) }}</td>
+                                        <td class="px-3 py-2 text-right tabular-nums text-gray-500">{{ formatNumber(row.answered) }}</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -323,7 +389,13 @@
                 </div>
 
                 <section class="mt-6 rounded-lg bg-white p-5 shadow-sm ring-1 ring-gray-200">
-                    <h2 class="mb-3 text-sm font-semibold text-gray-950">{{ $t('Technical status (FS PBX)') }}</h2>
+                    <PanelHeader
+                        class="mb-4"
+                        :icon="WrenchScrewdriverIcon"
+                        :title="$t('Technical status (FS PBX)')"
+                        color="#374151"
+                        background="#e5e7eb"
+                    />
                     <div v-if="loading" class="text-sm text-gray-500">{{ $t('Loading...') }}</div>
                     <div v-else-if="statuses.length === 0" class="text-sm text-gray-500">
                         {{ $t('No calls found for this period.') }}
@@ -341,7 +413,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, defineComponent, h, onMounted, ref } from 'vue';
 import axios from 'axios';
 import moment from 'moment-timezone';
 import Multiselect from 'vue-multiselect';
@@ -356,12 +428,59 @@ import {
     LinearScale,
     Tooltip,
 } from 'chart.js';
+import {
+    ArrowsRightLeftIcon,
+    ChartBarIcon,
+    ChartPieIcon,
+    ChatBubbleLeftRightIcon,
+    CheckCircleIcon,
+    ClockIcon,
+    ExclamationCircleIcon,
+    ExclamationTriangleIcon,
+    FingerPrintIcon,
+    IdentificationIcon,
+    NoSymbolIcon,
+    PauseCircleIcon,
+    PhoneIcon,
+    PhoneXMarkIcon,
+    QuestionMarkCircleIcon,
+    QueueListIcon,
+    StopCircleIcon,
+    WrenchScrewdriverIcon,
+} from '@heroicons/vue/24/outline';
 import { currentLocale, trans } from '@i18n';
 import MainLayout from '../Layouts/MainLayout.vue';
 import DatePicker from './components/general/DatePicker.vue';
 import Notification from './components/notifications/Notification.vue';
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
+
+const PanelHeader = defineComponent({
+    name: 'PanelHeader',
+    props: {
+        icon: { type: [Object, Function], required: true },
+        title: { type: String, required: true },
+        color: { type: String, required: true },
+        background: { type: String, required: true },
+        as: { type: String, default: 'h2' },
+    },
+    setup(props, { slots }) {
+        return () => h('div', { class: 'flex items-center gap-3' }, [
+            h('span', {
+                class: 'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg',
+                style: { backgroundColor: props.background },
+            }, [
+                h(props.icon, {
+                    class: 'h-5 w-5',
+                    style: { color: props.color },
+                    'aria-hidden': 'true',
+                }),
+            ]),
+            h(props.as, { class: 'text-xs font-semibold uppercase tracking-wide text-gray-600' }, props.title),
+            slots.default ? h('div', { class: 'ml-auto flex min-w-0 items-center gap-2' }, slots.default()) : null,
+        ]);
+    },
+});
 
 const props = defineProps({
     startPeriod: String,
@@ -375,19 +494,19 @@ const props = defineProps({
 });
 
 const DIRECTION_COLORS = {
-    inbound: '#0891b2',
-    outbound: '#a5b4fc',
-    local: '#e879f9',
+    inbound: '#0284c7',
+    outbound: '#4f46e5',
+    local: '#d97706',
     unclassified: '#9ca3af',
 };
 
 const RESULT_COLORS = {
-    answered: '#10b981',
-    cancelled: '#94a3b8',
-    abandoned: '#ef4444',
-    not_answered: '#fb7185',
-    flow_closed: '#7c3aed',
-    technical_failure: '#f59e0b',
+    answered: '#0d9488',
+    cancelled: '#4f46e5',
+    abandoned: '#e11d48',
+    not_answered: '#d97706',
+    flow_closed: '#c026d3',
+    technical_failure: '#4d7c0f',
     other: '#9ca3af',
 };
 
@@ -400,6 +519,44 @@ const RESULT_KEYS = [
     'technical_failure',
     'other',
 ];
+
+const KPI_CARD_STYLES = {
+    total: { color: '#047857', background: '#d1fae5', icon: PhoneIcon },
+    answer_rate: { color: '#0f766e', background: '#ccfbf1', icon: CheckCircleIcon },
+    minutes: { color: '#4338ca', background: '#e0e7ff', icon: ClockIcon },
+    avg_talk: { color: '#0369a1', background: '#e0f2fe', icon: ChatBubbleLeftRightIcon },
+    avg_wait: { color: '#b45309', background: '#fef3c7', icon: PauseCircleIcon },
+    unique_calls: { color: '#6d28d9', background: '#ede9fe', icon: FingerPrintIcon },
+};
+
+const RESULT_CARD_STYLES = {
+    answered: { color: '#0f766e', icon: CheckCircleIcon },
+    cancelled: { color: '#4338ca', icon: NoSymbolIcon },
+    abandoned: { color: '#be123c', icon: PhoneXMarkIcon },
+    not_answered: { color: '#b45309', icon: ExclamationCircleIcon },
+    flow_closed: { color: '#a21caf', icon: StopCircleIcon },
+    technical_failure: { color: '#3f6212', icon: ExclamationTriangleIcon },
+    other: { color: '#4b5563', icon: QuestionMarkCircleIcon },
+};
+
+const hexToRgba = (hex, alpha) => {
+    const raw = String(hex).replace('#', '');
+    const normalized = raw.length === 3 ? raw.split('').map((char) => char + char).join('') : raw;
+    const value = parseInt(normalized, 16);
+    if (!Number.isFinite(value) || normalized.length !== 6) {
+        return `rgba(156, 163, 175, ${alpha})`;
+    }
+
+    return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`;
+};
+
+const resultCardStyle = (key) => {
+    const style = RESULT_CARD_STYLES[key] ?? RESULT_CARD_STYLES.other;
+    return {
+        ...style,
+        background: hexToRgba(RESULT_COLORS[key] ?? '#9ca3af', 0.14),
+    };
+};
 
 const directionOptions = computed(() => [
     { value: 'inbound', name: trans('Inbound') },
@@ -478,6 +635,10 @@ const emptyDashboard = () => ({
         minutes: 0,
         avg_talk_seconds: null,
         avg_wait_seconds: null,
+        min_talk_seconds: null,
+        max_talk_seconds: null,
+        min_wait_seconds: null,
+        max_wait_seconds: null,
         unique_calls: 0,
     },
     results: emptyResults(),
@@ -536,6 +697,97 @@ const otherReasons = computed(() => dashboard.value.other_reasons ?? []);
 const statuses = computed(() => dashboard.value.statuses ?? []);
 const period = computed(() => dashboard.value.period);
 const hasCalls = computed(() => Number(kpis.value.total) > 0);
+
+const hasValue = (value) => value !== null && value !== undefined;
+
+const performanceCards = computed(() => {
+    const summary = kpis.value;
+    const answeredMinutes = Number(results.value.find((row) => row.key === 'answered')?.minutes ?? 0);
+    const otherMinutes = Math.max(0, Number(summary.minutes ?? 0) - answeredMinutes);
+    const directionLines = (dashboard.value.directions ?? [])
+        .filter((row) => Number(row.total) > 0)
+        .map((row) => `${formatNumber(row.total)} ${directionLabel(row.key)}`);
+
+    const talkLines = [];
+    if (hasValue(summary.min_talk_seconds)) {
+        talkLines.push(trans('Shortest call: :duration', { duration: formatDuration(summary.min_talk_seconds) }));
+    }
+    if (hasValue(summary.max_talk_seconds)) {
+        talkLines.push(trans('Longest call: :duration', { duration: formatDuration(summary.max_talk_seconds) }));
+    }
+    const waitLines = [];
+    if (hasValue(summary.min_wait_seconds)) {
+        waitLines.push(trans('Shortest wait: :duration', { duration: formatDuration(summary.min_wait_seconds) }));
+    }
+    if (hasValue(summary.max_wait_seconds)) {
+        waitLines.push(trans('Longest wait: :duration', { duration: formatDuration(summary.max_wait_seconds) }));
+    }
+    const answeredBase = trans('Base: :base', { base: trans('answered calls') });
+
+    return [
+        {
+            key: 'total',
+            title: trans('Total calls'),
+            ...KPI_CARD_STYLES.total,
+            value: formatNumber(summary.total),
+            lines: directionLines,
+        },
+        {
+            key: 'answer_rate',
+            title: trans('Answer rate'),
+            ...KPI_CARD_STYLES.answer_rate,
+            value: formatPercent(summary.answer_rate),
+            lines: [
+                trans(':answered answered of :total', {
+                    answered: formatNumber(summary.answered),
+                    total: formatNumber(summary.total),
+                }),
+            ],
+        },
+        {
+            key: 'minutes',
+            title: trans('Minutes'),
+            ...KPI_CARD_STYLES.minutes,
+            value: formatMinutes(summary.minutes),
+            lines: [
+                trans(':minutes in answered calls', { minutes: formatMinutes(answeredMinutes) }),
+                trans(':minutes in other calls', { minutes: formatMinutes(otherMinutes) }),
+            ],
+        },
+        {
+            key: 'avg_talk',
+            title: trans('Average talk time'),
+            ...KPI_CARD_STYLES.avg_talk,
+            value: formatDuration(summary.avg_talk_seconds),
+            lines: [...talkLines, answeredBase],
+        },
+        {
+            key: 'avg_wait',
+            title: trans('Average wait time'),
+            ...KPI_CARD_STYLES.avg_wait,
+            value: formatDuration(summary.avg_wait_seconds),
+            lines: [...waitLines, answeredBase],
+        },
+        {
+            key: 'unique_calls',
+            title: trans('Unique calls'),
+            ...KPI_CARD_STYLES.unique_calls,
+            value: formatNumber(summary.unique_calls),
+            lines: [trans('Base: :base', { base: trans('All filtered calls') })],
+        },
+    ];
+});
+
+const resultCards = computed(() => results.value.map((row) => ({
+    key: row.key,
+    title: resultLabel(row.key),
+    ...resultCardStyle(row.key),
+    value: formatNumber(row.total),
+    lines: [
+        trans(':percent of total', { percent: formatPercent(row.percent) }),
+        formatMinutes(row.minutes),
+    ],
+})));
 
 const FALLBACK_LOCALE = 'en-us';
 
@@ -666,33 +918,116 @@ const formatPercent = (rate) => {
     if (rate === null || rate === undefined) return '—';
     return `${formatDecimal(Number(rate) * 100)}%`;
 };
-const formatSeconds = (value) => {
+const formatDuration = (value) => {
     if (value === null || value === undefined) return '—';
-    return `${formatDecimal(value)} s`;
+    const seconds = Math.round(Number(value));
+    if (!Number.isFinite(seconds) || seconds < 0) return '—';
+    return trans(':minutes min :seconds s', {
+        minutes: Math.floor(seconds / 60),
+        seconds: pad2(seconds % 60),
+    });
 };
 const formatMinutes = (value) => {
     if (value === null || value === undefined) return '—';
     return `${formatDecimal(value)} min`;
 };
+const formatAverage = (value) => new Intl.NumberFormat(activeLocale(), {
+    maximumFractionDigits: 1,
+}).format(Number(value ?? 0));
+
+const timelineBuckets = computed(() => dashboard.value.series?.buckets ?? []);
+const timelineSeries = computed(() => dashboard.value.series?.series ?? []);
+const timelineHourly = computed(() => dashboard.value.series?.granularity === 'hour');
+
+const timelineBucketTotals = computed(() => timelineBuckets.value.map((_, index) => (
+    timelineSeries.value.reduce((sum, item) => sum + Number(item.data?.[index] ?? 0), 0)
+)));
+
+const timelineSummary = computed(() => {
+    const totals = timelineBucketTotals.value;
+    const total = totals.reduce((sum, value) => sum + value, 0);
+    const averageText = formatAverage(totals.length > 0 ? total / totals.length : 0);
+    const averageLine = timelineHourly.value
+        ? trans('Average: :value per hour', { value: averageText })
+        : trans('Average: :value per day', { value: averageText });
+
+    let peakIndex = -1;
+    let peakTotal = 0;
+    totals.forEach((value, index) => {
+        if (value > peakTotal) {
+            peakTotal = value;
+            peakIndex = index;
+        }
+    });
+
+    const peakLine = peakIndex >= 0
+        ? trans('Peak: :period (:total)', {
+            period: formatBucketLabel(timelineBuckets.value[peakIndex], timelineHourly.value),
+            total: formatNumber(peakTotal),
+        })
+        : '';
+
+    return { total, averageLine, peakLine };
+});
 
 const timelineChartData = computed(() => {
-    const buckets = dashboard.value.series?.buckets ?? [];
-    const series = dashboard.value.series?.series ?? [];
-    const hourly = dashboard.value.series?.granularity === 'hour';
+    const buckets = timelineBuckets.value;
+    const hourly = timelineHourly.value;
+    const datasets = timelineSeries.value
+        .filter((item) => (item.data ?? []).reduce((sum, value) => sum + Number(value ?? 0), 0) > 0)
+        .map((item) => ({
+            label: resultLabel(item.key),
+            data: item.data ?? [],
+            backgroundColor: RESULT_COLORS[item.key] ?? '#9ca3af',
+            borderColor: '#FFFFFF',
+            borderWidth: (context) => {
+                const value = Number(context.raw ?? 0);
+                if (value <= 0) {
+                    return 0;
+                }
+                const chart = context.chart;
+                const yScale = chart?.scales?.y;
+                if (!yScale) {
+                    return 0;
+                }
+                let base = 0;
+                const datasets = chart.data?.datasets ?? [];
+                for (let i = 0; i < (context.datasetIndex ?? 0); i += 1) {
+                    const other = datasets[i];
+                    if ((other.stack ?? 'default') === (context.dataset.stack ?? 'default')) {
+                        base += Number(other.data?.[context.dataIndex] ?? 0);
+                    }
+                }
+                const segmentHeight = Math.abs(
+                    yScale.getPixelForValue(base) - yScale.getPixelForValue(base + value),
+                );
+                return segmentHeight >= 6 ? { top: 2, right: 0, bottom: 0, left: 0 } : 0;
+            },
+            borderSkipped: false,
+            stack: 'calls',
+            borderRadius: 4,
+            maxBarThickness: 24,
+        }));
+
     return {
         labels: buckets.map((bucket) => formatBucketLabel(bucket, hourly)),
-        datasets: series.map((item) => ({
-            label: resultLabel(item.key),
-            data: item.data,
-            backgroundColor: RESULT_COLORS[item.key] ?? '#9ca3af',
-            stack: 'calls',
-            borderRadius: 2,
-        })),
+        datasets,
     };
 });
 
+const directionRows = computed(() => {
+    const rows = (dashboard.value.directions ?? []).filter((row) => Number(row.total) > 0);
+    const total = rows.reduce((sum, row) => sum + Number(row.total), 0);
+    return rows.map((row) => ({
+        ...row,
+        percent: total > 0 ? Number(row.total) / total : null,
+    }));
+});
+
+const directionTotal = computed(() => directionRows.value.reduce((sum, row) => sum + Number(row.total), 0));
+
 const directionChartData = computed(() => {
-    const rows = dashboard.value.directions ?? [];
+    const rows = directionRows.value;
     return {
         labels: rows.map((row) => directionLabel(row.key)),
         datasets: [
@@ -700,43 +1035,126 @@ const directionChartData = computed(() => {
                 data: rows.map((row) => row.total),
                 backgroundColor: rows.map((row) => DIRECTION_COLORS[row.key] ?? '#9ca3af'),
                 borderWidth: 0,
+                borderRadius: rows.length > 1 ? 8 : 0,
+                spacing: rows.length > 1 ? 3 : 0,
             },
         ],
     };
 });
 
-const timelineChartOptions = {
+const chartTooltipBase = () => ({
+    backgroundColor: '#FFFFFF',
+    titleColor: '#111827',
+    bodyColor: '#374151',
+    footerColor: '#374151',
+    borderColor: '#E5E7EB',
+    borderWidth: 1,
+    padding: 10,
+    cornerRadius: 8,
+    displayColors: true,
+    usePointStyle: true,
+    pointStyle: 'rectRounded',
+    boxWidth: 8,
+    boxHeight: 8,
+});
+
+const timelineChartOptions = computed(() => ({
     responsive: true,
     maintainAspectRatio: false,
     interaction: { mode: 'index', intersect: false },
-    plugins: { legend: { position: 'bottom' } },
-    scales: {
-        x: { stacked: true, grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true } },
-        y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
+    plugins: {
+        legend: {
+            position: 'bottom',
+            labels: {
+                usePointStyle: true,
+                pointStyle: 'rectRounded',
+                boxWidth: 8,
+                boxHeight: 8,
+                padding: 16,
+                color: '#6B7280',
+                font: { family: 'Nunito, sans-serif', size: 12 },
+            },
+        },
+        tooltip: {
+            ...chartTooltipBase(),
+            filter: (item) => Number(item.raw ?? 0) > 0,
+            callbacks: {
+                label: (context) => `${context.dataset.label}: ${formatNumber(context.parsed.y)}`,
+                footer: (items) => trans('Total: :total', {
+                    total: formatNumber(items.reduce((sum, item) => sum + Number(item.raw ?? 0), 0)),
+                }),
+            },
+        },
     },
-};
+    scales: {
+        x: {
+            stacked: true,
+            grid: { display: false },
+            border: { display: false },
+            ticks: {
+                color: '#6B7280',
+                maxRotation: 0,
+                autoSkip: true,
+                font: { family: 'Nunito, sans-serif', size: 12 },
+            },
+        },
+        y: {
+            stacked: true,
+            beginAtZero: true,
+            grid: { color: '#F3F4F6', drawTicks: false },
+            border: { display: false },
+            ticks: {
+                precision: 0,
+                color: '#6B7280',
+                padding: 8,
+                font: { family: 'Nunito, sans-serif', size: 12 },
+            },
+        },
+    },
+}));
 
-const doughnutChartOptions = {
+const doughnutChartOptions = computed(() => ({
     responsive: true,
     maintainAspectRatio: false,
-    plugins: { legend: { position: 'bottom' } },
-};
+    cutout: '76%',
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            ...chartTooltipBase(),
+            callbacks: {
+                label: (context) => {
+                    const percent = directionRows.value[context.dataIndex]?.percent;
+                    return `${context.label}: ${formatNumber(context.parsed)} (${formatPercent(percent)})`;
+                },
+            },
+        },
+    },
+}));
 
 const rankingSections = computed(() => [
     {
         key: 'queues',
         title: trans('Top queues'),
         rows: dashboard.value.rankings?.queues ?? [],
+        icon: QueueListIcon,
+        color: '#0369a1',
+        background: '#e0f2fe',
     },
     {
         key: 'ring_groups',
         title: trans('Top ring groups'),
         rows: dashboard.value.rankings?.ring_groups ?? [],
+        icon: PhoneIcon,
+        color: '#047857',
+        background: '#d1fae5',
     },
     {
         key: 'extensions',
         title: trans('Top extensions'),
         rows: dashboard.value.rankings?.extensions ?? [],
+        icon: IdentificationIcon,
+        color: '#6d28d9',
+        background: '#ede9fe',
     },
 ]);
 
