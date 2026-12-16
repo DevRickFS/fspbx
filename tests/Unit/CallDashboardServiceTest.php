@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Models\User;
 use App\Services\CallDashboardService;
+use App\Services\CallResultClassifier;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -42,11 +43,14 @@ class CallDashboardServiceTest extends TestCase
             $table->string('call_center_queue_uuid')->nullable();
             $table->string('ring_group_uuid')->nullable();
             $table->string('sip_call_id')->nullable();
+            $table->string('bridge_uuid')->nullable();
             $table->integer('start_epoch')->nullable();
+            $table->integer('end_epoch')->nullable();
             $table->integer('billsec')->nullable();
             $table->integer('waitsec')->nullable();
             $table->string('status')->nullable();
             $table->string('hangup_cause')->nullable();
+            $table->string('sip_hangup_disposition')->nullable();
             $table->boolean('voicemail_message')->nullable();
             $table->boolean('missed_call')->nullable();
             $table->string('cc_side')->nullable();
@@ -109,9 +113,187 @@ class CallDashboardServiceTest extends TestCase
 
         $this->assertSame(3, $result['kpis']['total']);
         $this->assertSame(3, $result['kpis']['answered']);
+        $this->assertSame(3, $this->resultTotal($result, CallResultClassifier::ANSWERED));
     }
 
-    public function test_filters_and_breakdowns_cover_unclassified_unanswered_and_voicemail(): void
+    public function test_classifies_all_legacy_results_with_precedence_and_boundaries(): void
+    {
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $groupId = '33333333-3333-4333-8333-333333333333';
+        DB::table('v_ring_groups')->insert([
+            'ring_group_uuid' => $groupId, 'domain_uuid' => self::DOMAIN,
+            'ring_group_extension' => '8000', 'ring_group_name' => 'Sales',
+        ]);
+
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-bridge', 'bridge_uuid' => 'bridge-answered',
+            'billsec' => 60, 'status' => 'missed', 'missed_call' => true, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-child', 'bridge_uuid' => 'bridge-child',
+            'billsec' => 0, 'status' => 'missed', 'missed_call' => true, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-child-leg', 'bridge_uuid' => 'bridge-child',
+            'billsec' => 40, 'originating_leg_uuid' => 'parent', 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-before-failure', 'bridge_uuid' => 'bridge-failure',
+            'billsec' => 30, 'hangup_cause' => 'GATEWAY_DOWN', 'start_epoch' => $at,
+        ]);
+
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'cancelled-boundary', 'bridge_uuid' => null,
+            'hangup_cause' => 'ORIGINATOR_CANCEL', 'sip_hangup_disposition' => 'recv_cancel',
+            'start_epoch' => $at, 'end_epoch' => $at + 1, 'billsec' => 0,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'abandoned-boundary', 'bridge_uuid' => null,
+            'hangup_cause' => 'ORIGINATOR_CANCEL', 'sip_hangup_disposition' => 'recv_cancel',
+            'start_epoch' => $at, 'end_epoch' => $at + 2, 'billsec' => 0,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'abandoned-recv-bye-null', 'bridge_uuid' => null,
+            'missed_call' => true, 'sip_hangup_disposition' => 'recv_bye',
+            'hangup_cause' => 'NORMAL_CLEARING', 'billsec' => 0, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'abandoned-recv-bye-empty', 'bridge_uuid' => '',
+            'missed_call' => true, 'sip_hangup_disposition' => 'recv_bye',
+            'hangup_cause' => 'NORMAL_CLEARING', 'billsec' => 0, 'start_epoch' => $at,
+        ]);
+
+        foreach (CallResultClassifier::TECHNICAL_FAILURE_CAUSES as $index => $cause) {
+            $overrides = [
+                'xml_cdr_uuid' => 'technical-'.$index,
+                'bridge_uuid' => null,
+                'hangup_cause' => $cause,
+                'billsec' => 0,
+                'start_epoch' => $at,
+            ];
+            if ($cause === 'NO_ROUTE_DESTINATION') {
+                $overrides['ring_group_uuid'] = $groupId;
+                $overrides['missed_call'] = true;
+                $overrides['sip_hangup_disposition'] = 'send_bye';
+            }
+            $this->insertCdr($overrides);
+        }
+
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'not-answered-null', 'bridge_uuid' => null,
+            'ring_group_uuid' => $groupId, 'missed_call' => true,
+            'sip_hangup_disposition' => 'send_bye', 'hangup_cause' => 'NORMAL_CLEARING',
+            'billsec' => 0, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'not-answered-empty', 'bridge_uuid' => '',
+            'ring_group_uuid' => $groupId, 'missed_call' => true,
+            'sip_hangup_disposition' => 'send_bye', 'hangup_cause' => 'NORMAL_CLEARING',
+            'billsec' => 0, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'flow-closed', 'bridge_uuid' => null,
+            'ring_group_uuid' => $groupId, 'missed_call' => false,
+            'sip_hangup_disposition' => 'send_refuse', 'hangup_cause' => 'NORMAL_CLEARING',
+            'billsec' => 0, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'other-answered-without-bridge', 'bridge_uuid' => null,
+            'status' => 'answered', 'billsec' => 60, 'hangup_cause' => 'NORMAL_CLEARING',
+            'start_epoch' => $at,
+        ]);
+
+        $expected = [
+            CallResultClassifier::ANSWERED => 3,
+            CallResultClassifier::CANCELLED => 1,
+            CallResultClassifier::ABANDONED => 3,
+            CallResultClassifier::NOT_ANSWERED => 2,
+            CallResultClassifier::FLOW_CLOSED => 1,
+            CallResultClassifier::TECHNICAL_FAILURE => count(CallResultClassifier::TECHNICAL_FAILURE_CAUSES),
+            CallResultClassifier::OTHER => 1,
+        ];
+
+        $service = $this->service();
+        $result = $service->dashboard(self::DOMAIN, $this->range());
+
+        $this->assertSame(array_keys($expected), array_column($result['results'], 'key'));
+        $this->assertSame($expected, $this->resultTotals($result));
+        $this->assertSame(array_sum($expected), $result['kpis']['total']);
+        $this->assertSame(3, $result['kpis']['answered']);
+        $this->assertSame(
+            array_sum($expected),
+            array_sum(array_merge(...array_column($result['series']['series'], 'data')))
+        );
+
+        foreach ($expected as $key => $total) {
+            $filtered = $service->dashboard(self::DOMAIN, $this->range(['result' => $key]));
+            $this->assertSame($total, $filtered['kpis']['total'], $key);
+            $this->assertSame(
+                $key === CallResultClassifier::ANSWERED ? $total : 0,
+                $filtered['kpis']['answered'],
+                $key
+            );
+        }
+    }
+
+    public function test_child_leg_outside_period_filters_and_domain_still_answers_main(): void
+    {
+        $groupId = '44444444-4444-4444-8444-444444444444';
+        DB::table('v_ring_groups')->insert([
+            'ring_group_uuid' => $groupId, 'domain_uuid' => self::DOMAIN,
+            'ring_group_extension' => '8100', 'ring_group_name' => 'Support',
+        ]);
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $mainUuid = '55555555-5555-4555-8555-555555555555';
+
+        $this->insertCdr([
+            'xml_cdr_uuid' => $mainUuid, 'bridge_uuid' => 'shared-bridge',
+            'direction' => 'inbound', 'ring_group_uuid' => $groupId,
+            'billsec' => 0, 'status' => 'missed', 'missed_call' => true,
+            'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'child-outside-period', 'bridge_uuid' => 'shared-bridge',
+            'direction' => 'outbound', 'billsec' => 60,
+            'start_epoch' => $this->epoch('2026-12-20 10:00:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'child-other-domain', 'domain_uuid' => self::OTHER_DOMAIN,
+            'bridge_uuid' => 'shared-bridge', 'direction' => 'inbound',
+            'billsec' => 90, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'child-secondary-leg', 'bridge_uuid' => 'shared-bridge',
+            'direction' => 'outbound', 'originating_leg_uuid' => $mainUuid,
+            'billsec' => 30, 'start_epoch' => $at,
+        ]);
+
+        $result = $this->service()->dashboard(self::DOMAIN, $this->range([
+            'direction' => 'inbound',
+            'ring_group_uuid' => $groupId,
+        ]));
+
+        $this->assertSame(1, $result['kpis']['total']);
+        $this->assertSame(1, $result['kpis']['answered']);
+        $this->assertSame(1, $this->resultTotal($result, CallResultClassifier::ANSWERED));
+        $this->assertSame(['key' => 'inbound', 'total' => 1], $result['directions'][0]);
+    }
+
+    public function test_child_leg_subquery_repeats_partial_index_predicate(): void
+    {
+        $sql = CallResultClassifier::sql('v_xml_cdr');
+
+        $this->assertMatchesRegularExpression(
+            "/EXISTS \(SELECT 1 FROM v_xml_cdr AS result_child"
+            ." WHERE result_child\.bridge_uuid = v_xml_cdr\.bridge_uuid"
+            ." AND result_child\.xml_cdr_uuid <> v_xml_cdr\.xml_cdr_uuid"
+            ." AND result_child\.bridge_uuid IS NOT NULL AND result_child\.bridge_uuid <> ''"
+            ." AND result_child\.billsec > 0\)/",
+            $sql
+        );
+    }
+
+    public function test_filters_and_breakdowns_cover_directions_results_and_technical_statuses(): void
     {
         $at = $this->epoch('2026-12-06 10:00:00');
         $this->insertCdr([
@@ -123,17 +305,20 @@ class CallDashboardServiceTest extends TestCase
             'start_epoch' => $at, 'billsec' => 60, 'waitsec' => 10, 'sip_call_id' => 'call-b',
         ]);
         $this->insertCdr([
-            'xml_cdr_uuid' => 'local-no-answer', 'direction' => 'local', 'status' => 'no_answer',
-            'start_epoch' => $at, 'billsec' => 0, 'waitsec' => 5, 'sip_call_id' => 'call-c',
+            'xml_cdr_uuid' => 'local-cancelled', 'direction' => 'local', 'status' => 'no_answer',
+            'bridge_uuid' => null, 'hangup_cause' => 'ORIGINATOR_CANCEL',
+            'sip_hangup_disposition' => 'recv_cancel', 'start_epoch' => $at, 'end_epoch' => $at + 1,
+            'billsec' => 0, 'waitsec' => 5, 'sip_call_id' => 'call-c',
         ]);
         $this->insertCdr([
             'xml_cdr_uuid' => 'unclassified-null-status', 'direction' => null, 'status' => null,
-            'hangup_cause' => null, 'start_epoch' => $at, 'billsec' => null, 'waitsec' => null,
-            'sip_call_id' => null,
+            'bridge_uuid' => null, 'hangup_cause' => 'NORMAL_CLEARING', 'start_epoch' => $at,
+            'billsec' => null, 'waitsec' => null, 'sip_call_id' => null,
         ]);
         $this->insertCdr([
             'xml_cdr_uuid' => 'unclassified-other-direction', 'direction' => 'failed', 'status' => 'failed',
-            'start_epoch' => $at, 'billsec' => null, 'waitsec' => 3, 'sip_call_id' => 'call-d',
+            'bridge_uuid' => null, 'hangup_cause' => 'NORMAL_CLEARING', 'start_epoch' => $at,
+            'billsec' => null, 'waitsec' => 3, 'sip_call_id' => 'call-d',
         ]);
         $this->insertCdr([
             'xml_cdr_uuid' => 'voicemail-row', 'direction' => 'inbound', 'status' => 'voicemail',
@@ -149,43 +334,38 @@ class CallDashboardServiceTest extends TestCase
         $service = $this->service();
         $all = $service->dashboard(self::DOMAIN, $this->range());
         $this->assertSame(7, $all['kpis']['total']);
-        $this->assertSame(2, $all['kpis']['answered']);
-        $this->assertSame(5, $all['kpis']['unanswered']);
+        $this->assertSame(4, $all['kpis']['answered']);
+        $this->assertSame(4, $this->resultTotal($all, CallResultClassifier::ANSWERED));
+        $this->assertSame(1, $this->resultTotal($all, CallResultClassifier::CANCELLED));
+        $this->assertSame(2, $this->resultTotal($all, CallResultClassifier::OTHER));
+        $this->assertSame(7, array_sum($this->resultTotals($all)));
 
         $inbound = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'inbound']));
         $this->assertSame(3, $inbound['kpis']['total']);
-
         $outbound = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'outbound']));
         $this->assertSame(1, $outbound['kpis']['total']);
-
         $local = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'local']));
         $this->assertSame(1, $local['kpis']['total']);
-
         $unclassified = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'unclassified']));
         $this->assertSame(2, $unclassified['kpis']['total']);
 
-        $answered = $service->dashboard(self::DOMAIN, $this->range(['status' => 'answered']));
-        $this->assertSame(2, $answered['kpis']['total']);
+        $answered = $service->dashboard(self::DOMAIN, $this->range(['result' => CallResultClassifier::ANSWERED]));
+        $this->assertSame(4, $answered['kpis']['total']);
+        $other = $service->dashboard(self::DOMAIN, $this->range(['result' => CallResultClassifier::OTHER]));
+        $this->assertSame(2, $other['kpis']['total']);
+        $cancelled = $service->dashboard(self::DOMAIN, $this->range(['result' => CallResultClassifier::CANCELLED]));
+        $this->assertSame(1, $cancelled['kpis']['total']);
 
-        $unanswered = $service->dashboard(self::DOMAIN, $this->range(['status' => 'unanswered']));
-        $this->assertSame(5, $unanswered['kpis']['total']);
-
-        $noAnswer = $service->dashboard(self::DOMAIN, $this->range(['status' => 'no_answer']));
-        $this->assertSame(1, $noAnswer['kpis']['total']);
-
-        $voicemail = $service->dashboard(self::DOMAIN, $this->range(['status' => 'voicemail']));
-        $this->assertSame(1, $voicemail['kpis']['total']);
-        $this->assertSame([['key' => 'voicemail', 'total' => 1]], $voicemail['statuses']);
-
-        $directionTotals = collect($all['directions'])->pluck('total', 'key')->all();
+        $directionTotals = array_column($all['directions'], 'total', 'key');
         $this->assertSame(['inbound' => 3, 'outbound' => 1, 'local' => 1, 'unclassified' => 2], $directionTotals);
         $this->assertSame(7, array_sum($directionTotals));
         $this->assertSame(7, array_sum(array_column($all['statuses'], 'total')));
     }
 
-    public function test_filters_combine_direction_ring_group_and_status(): void
+    public function test_result_filter_combines_with_direction_and_ring_group(): void
     {
         $groupId = '33333333-3333-4333-8333-333333333333';
+        $otherGroupId = '99999999-9999-4999-8999-999999999999';
         DB::table('v_ring_groups')->insert([
             'ring_group_uuid' => $groupId, 'domain_uuid' => self::DOMAIN,
             'ring_group_extension' => '8000', 'ring_group_name' => 'Sales',
@@ -194,25 +374,46 @@ class CallDashboardServiceTest extends TestCase
         foreach ([
             ['match', 'inbound', $groupId, 'answered'],
             ['wrong-direction', 'outbound', $groupId, 'answered'],
-            ['wrong-group', 'inbound', '99999999-9999-4999-8999-999999999999', 'answered'],
-            ['wrong-status', 'inbound', $groupId, 'no_answer'],
-        ] as [$uuid, $direction, $group, $status]) {
+            ['wrong-group', 'inbound', $otherGroupId, 'answered'],
+            ['wrong-result', 'inbound', $groupId, 'other'],
+        ] as [$uuid, $direction, $group, $result]) {
             $this->insertCdr([
-                'xml_cdr_uuid' => $uuid, 'direction' => $direction, 'ring_group_uuid' => $group,
-                'status' => $status, 'start_epoch' => $at,
+                'xml_cdr_uuid' => $uuid,
+                'direction' => $direction,
+                'ring_group_uuid' => $group,
+                'status' => 'answered',
+                'bridge_uuid' => $result === 'answered' ? 'bridge-'.$uuid : null,
+                'billsec' => $result === 'answered' ? 30 : 0,
+                'hangup_cause' => 'NORMAL_CLEARING',
+                'start_epoch' => $at,
             ]);
         }
 
-        $result = $this->service()->dashboard(self::DOMAIN, $this->range([
+        $service = $this->service();
+        $result = $service->dashboard(self::DOMAIN, $this->range([
             'direction' => 'inbound',
             'ring_group_uuid' => $groupId,
-            'status' => 'answered',
+            'result' => CallResultClassifier::ANSWERED,
         ]));
 
         $this->assertSame(1, $result['kpis']['total']);
-        $this->assertSame(['key' => 'inbound', 'total' => 1, 'answered' => 1], $result['directions'][0]);
-        $this->assertSame(1, array_sum(array_column($result['directions'], 'total')));
-        $this->assertSame([['key' => 'answered', 'total' => 1]], $result['statuses']);
+        $this->assertSame(1, $result['kpis']['answered']);
+        $this->assertSame(['key' => 'inbound', 'total' => 1], $result['directions'][0]);
+        $this->assertSame(1, $this->resultTotal($result, CallResultClassifier::ANSWERED));
+        $this->assertSame(1, array_sum(array_merge(...array_column($result['series']['series'], 'data'))));
+
+        $byGroup = $service->dashboard(self::DOMAIN, $this->range([
+            'direction' => 'inbound',
+            'ring_group_uuid' => $groupId,
+        ]));
+        $this->assertSame(2, $byGroup['kpis']['total']);
+        $this->assertSame(2, array_sum($this->resultTotals($byGroup)));
+
+        $answeredOnly = $service->dashboard(self::DOMAIN, $this->range([
+            'result' => CallResultClassifier::ANSWERED,
+        ]));
+        $this->assertSame(3, $answeredOnly['kpis']['total']);
+        $this->assertSame(4, $service->dashboard(self::DOMAIN, $this->range())['kpis']['total']);
     }
 
     public function test_cross_domain_rows_and_foreign_uuids_are_excluded_and_options_are_domain_scoped(): void
@@ -295,7 +496,7 @@ class CallDashboardServiceTest extends TestCase
         $service = $this->service();
         $result = $service->dashboard(self::DOMAIN, $this->range(['extension_uuid' => $otherExtension]));
         $this->assertSame(1, $result['kpis']['total']);
-        $this->assertSame(['key' => 'inbound', 'total' => 1, 'answered' => 1], $result['directions'][0]);
+        $this->assertSame(['key' => 'inbound', 'total' => 1], $result['directions'][0]);
         $this->assertSame(
             [['value' => $ownExtension, 'label' => '100 - Alice']],
             $service->filterOptions(self::DOMAIN)['extensions']
@@ -327,7 +528,7 @@ class CallDashboardServiceTest extends TestCase
         $this->assertSame(2, $result['kpis']['total']);
     }
 
-    public function test_kpis_averages_unique_calls_and_zero_state(): void
+    public function test_kpis_averages_unique_calls_minutes_and_zero_state(): void
     {
         $at = $this->epoch('2026-12-06 10:00:00');
         $this->insertCdr([
@@ -339,33 +540,43 @@ class CallDashboardServiceTest extends TestCase
             'sip_call_id' => 'shared-call', 'start_epoch' => $at,
         ]);
         $this->insertCdr([
-            'xml_cdr_uuid' => 'unanswered-1', 'status' => 'no_answer', 'billsec' => 0, 'waitsec' => 10,
+            'xml_cdr_uuid' => 'other-1', 'status' => 'no_answer', 'bridge_uuid' => null,
+            'hangup_cause' => 'NORMAL_CLEARING', 'billsec' => 0, 'waitsec' => 10,
             'sip_call_id' => null, 'start_epoch' => $at,
         ]);
         $this->insertCdr([
-            'xml_cdr_uuid' => 'unanswered-2', 'status' => 'busy', 'billsec' => 999, 'waitsec' => null,
+            'xml_cdr_uuid' => 'other-2', 'status' => 'busy', 'bridge_uuid' => null,
+            'hangup_cause' => 'NORMAL_CLEARING', 'billsec' => 900, 'waitsec' => null,
             'sip_call_id' => null, 'start_epoch' => $at,
         ]);
 
         $result = $this->service()->dashboard(self::DOMAIN, $this->range());
         $this->assertSame(4, $result['kpis']['total']);
         $this->assertSame(2, $result['kpis']['answered']);
-        $this->assertSame(2, $result['kpis']['unanswered']);
         $this->assertEqualsWithDelta(0.5, $result['kpis']['answer_rate'], 0.0001);
+        $this->assertEqualsWithDelta(19.0, $result['kpis']['minutes'], 0.0001);
         $this->assertEqualsWithDelta(120.0, $result['kpis']['avg_talk_seconds'], 0.0001);
-        $this->assertEqualsWithDelta(15.0, $result['kpis']['avg_wait_seconds'], 0.0001);
+        $this->assertEqualsWithDelta(20.0, $result['kpis']['avg_wait_seconds'], 0.0001);
         $this->assertSame(3, $result['kpis']['unique_calls']);
+        $this->assertSame(2, $this->resultTotal($result, CallResultClassifier::ANSWERED));
+        $this->assertSame(2, $this->resultTotal($result, CallResultClassifier::OTHER));
+        $this->assertEqualsWithDelta(0.5, $this->resultRow($result, CallResultClassifier::ANSWERED)['percent'], 0.0001);
+        $this->assertEqualsWithDelta(4.0, $this->resultRow($result, CallResultClassifier::ANSWERED)['minutes'], 0.0001);
+        $this->assertEqualsWithDelta(15.0, $this->resultRow($result, CallResultClassifier::OTHER)['minutes'], 0.0001);
 
         $empty = $this->service()->dashboard(self::DOMAIN, $this->range(['direction' => 'local']));
         $this->assertSame(0, $empty['kpis']['total']);
         $this->assertSame(0, $empty['kpis']['answered']);
-        $this->assertSame(0, $empty['kpis']['unanswered']);
         $this->assertNull($empty['kpis']['answer_rate']);
+        $this->assertEqualsWithDelta(0.0, $empty['kpis']['minutes'], 0.0001);
         $this->assertNull($empty['kpis']['avg_talk_seconds']);
         $this->assertNull($empty['kpis']['avg_wait_seconds']);
         $this->assertSame(0, $empty['kpis']['unique_calls']);
+        $this->assertSame(CallResultClassifier::RESULTS, array_column($empty['results'], 'key'));
+        $this->assertSame(array_fill_keys(CallResultClassifier::RESULTS, 0), $this->resultTotals($empty));
         $this->assertSame(0, array_sum(array_column($empty['directions'], 'total')));
         $this->assertSame([], $empty['statuses']);
+        $this->assertSame(CallResultClassifier::RESULTS, array_column($empty['series']['series'], 'key'));
         $this->assertSame(0, array_sum(array_merge(...array_column($empty['series']['series'], 'data'))));
     }
 
@@ -376,12 +587,15 @@ class CallDashboardServiceTest extends TestCase
             'start_epoch' => $this->epoch('2026-12-05 23:30:00'),
         ]);
         $this->insertCdr([
-            'xml_cdr_uuid' => 'after-midnight', 'direction' => 'outbound',
+            'xml_cdr_uuid' => 'after-midnight', 'direction' => 'outbound', 'bridge_uuid' => null,
+            'hangup_cause' => 'NORMAL_CLEARING', 'billsec' => 0,
             'start_epoch' => $this->epoch('2026-12-06 00:30:00'),
         ]);
         $this->insertCdr([
-            'xml_cdr_uuid' => 'unclassified', 'direction' => null,
-            'start_epoch' => $this->epoch('2026-12-07 12:00:00'),
+            'xml_cdr_uuid' => 'unclassified', 'direction' => null, 'bridge_uuid' => null,
+            'hangup_cause' => 'ORIGINATOR_CANCEL', 'sip_hangup_disposition' => 'recv_cancel',
+            'billsec' => 0, 'start_epoch' => $this->epoch('2026-12-07 12:00:00'),
+            'end_epoch' => $this->epoch('2026-12-07 12:00:00') + 1,
         ]);
 
         $service = $this->service();
@@ -393,22 +607,22 @@ class CallDashboardServiceTest extends TestCase
         $this->assertContains('2026-12-06 00', $hourly['series']['buckets']);
         $this->assertCount(48, $hourly['series']['buckets']);
         $this->assertSame(2, array_sum(array_merge(...array_column($hourly['series']['series'], 'data'))));
-        $this->assertSame(['inbound', 'outbound', 'local', 'unclassified'], array_column($hourly['series']['series'], 'key'));
+        $this->assertSame(CallResultClassifier::RESULTS, array_column($hourly['series']['series'], 'key'));
 
         $seriesByKey = collect($hourly['series']['series'])->keyBy('key');
         $buckets = $hourly['series']['buckets'];
-        $this->assertSame(1, $seriesByKey['inbound']['data'][array_search('2026-12-05 23', $buckets, true)]);
-        $this->assertSame(1, $seriesByKey['outbound']['data'][array_search('2026-12-06 00', $buckets, true)]);
-        $this->assertSame(0, $seriesByKey['inbound']['data'][array_search('2026-12-06 00', $buckets, true)]);
+        $this->assertSame(1, $seriesByKey[CallResultClassifier::ANSWERED]['data'][array_search('2026-12-05 23', $buckets, true)]);
+        $this->assertSame(1, $seriesByKey[CallResultClassifier::OTHER]['data'][array_search('2026-12-06 00', $buckets, true)]);
+        $this->assertSame(0, $seriesByKey[CallResultClassifier::ANSWERED]['data'][array_search('2026-12-06 00', $buckets, true)]);
 
         $daily = $service->dashboard(self::DOMAIN, $this->range());
         $this->assertSame('day', $daily['period']['granularity']);
         $this->assertSame('2026-12-05', $daily['series']['buckets'][0]);
         $dailySeries = collect($daily['series']['series'])->keyBy('key');
         $dailyBuckets = $daily['series']['buckets'];
-        $this->assertSame(1, $dailySeries['inbound']['data'][array_search('2026-12-05', $dailyBuckets, true)]);
-        $this->assertSame(1, $dailySeries['outbound']['data'][array_search('2026-12-06', $dailyBuckets, true)]);
-        $this->assertSame(1, $dailySeries['unclassified']['data'][array_search('2026-12-07', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries[CallResultClassifier::ANSWERED]['data'][array_search('2026-12-05', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries[CallResultClassifier::OTHER]['data'][array_search('2026-12-06', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries[CallResultClassifier::CANCELLED]['data'][array_search('2026-12-07', $dailyBuckets, true)]);
         $this->assertSame(3, array_sum(array_merge(...array_column($daily['series']['series'], 'data'))));
         $this->assertSame($daily['kpis']['total'], array_sum(array_merge(...array_column($daily['series']['series'], 'data'))));
     }
@@ -424,14 +638,16 @@ class CallDashboardServiceTest extends TestCase
             'start_epoch' => Carbon::parse('2026-12-05 23:50:00', $timezone)->getTimestamp(),
         ]);
         $this->insertCdr([
-            'xml_cdr_uuid' => 'after-midnight',
-            'direction' => 'outbound',
+            'xml_cdr_uuid' => 'after-midnight', 'direction' => 'outbound', 'bridge_uuid' => null,
+            'hangup_cause' => 'NORMAL_CLEARING', 'billsec' => 0,
             'start_epoch' => Carbon::parse('2026-12-06 00:05:00', $timezone)->getTimestamp(),
         ]);
         $this->insertCdr([
-            'xml_cdr_uuid' => 'late-next-day',
-            'direction' => 'local',
+            'xml_cdr_uuid' => 'late-next-day', 'direction' => 'local', 'bridge_uuid' => null,
+            'hangup_cause' => 'ORIGINATOR_CANCEL', 'sip_hangup_disposition' => 'recv_cancel',
+            'billsec' => 0,
             'start_epoch' => Carbon::parse('2026-12-06 23:55:00', $timezone)->getTimestamp(),
+            'end_epoch' => Carbon::parse('2026-12-06 23:55:00', $timezone)->getTimestamp() + 1,
         ]);
 
         $service = $this->service();
@@ -446,10 +662,10 @@ class CallDashboardServiceTest extends TestCase
 
         $hourlySeries = collect($hourly['series']['series'])->keyBy('key');
         $hourlyBuckets = $hourly['series']['buckets'];
-        $this->assertSame(1, $hourlySeries['inbound']['data'][array_search('2026-12-05 23', $hourlyBuckets, true)]);
-        $this->assertSame(0, $hourlySeries['inbound']['data'][array_search('2026-12-06 00', $hourlyBuckets, true)]);
-        $this->assertSame(1, $hourlySeries['outbound']['data'][array_search('2026-12-06 00', $hourlyBuckets, true)]);
-        $this->assertSame(1, $hourlySeries['local']['data'][array_search('2026-12-06 23', $hourlyBuckets, true)]);
+        $this->assertSame(1, $hourlySeries[CallResultClassifier::ANSWERED]['data'][array_search('2026-12-05 23', $hourlyBuckets, true)]);
+        $this->assertSame(0, $hourlySeries[CallResultClassifier::ANSWERED]['data'][array_search('2026-12-06 00', $hourlyBuckets, true)]);
+        $this->assertSame(1, $hourlySeries[CallResultClassifier::OTHER]['data'][array_search('2026-12-06 00', $hourlyBuckets, true)]);
+        $this->assertSame(1, $hourlySeries[CallResultClassifier::CANCELLED]['data'][array_search('2026-12-06 23', $hourlyBuckets, true)]);
         $this->assertSame(3, array_sum(array_merge(...array_column($hourly['series']['series'], 'data'))));
 
         $daily = $service->dashboard(self::DOMAIN, $this->range([
@@ -462,10 +678,10 @@ class CallDashboardServiceTest extends TestCase
 
         $dailySeries = collect($daily['series']['series'])->keyBy('key');
         $dailyBuckets = $daily['series']['buckets'];
-        $this->assertSame(1, $dailySeries['inbound']['data'][array_search('2026-12-05', $dailyBuckets, true)]);
-        $this->assertSame(0, $dailySeries['inbound']['data'][array_search('2026-12-06', $dailyBuckets, true)]);
-        $this->assertSame(1, $dailySeries['outbound']['data'][array_search('2026-12-06', $dailyBuckets, true)]);
-        $this->assertSame(1, $dailySeries['local']['data'][array_search('2026-12-06', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries[CallResultClassifier::ANSWERED]['data'][array_search('2026-12-05', $dailyBuckets, true)]);
+        $this->assertSame(0, $dailySeries[CallResultClassifier::ANSWERED]['data'][array_search('2026-12-06', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries[CallResultClassifier::OTHER]['data'][array_search('2026-12-06', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries[CallResultClassifier::CANCELLED]['data'][array_search('2026-12-06', $dailyBuckets, true)]);
         $this->assertSame(3, array_sum(array_merge(...array_column($daily['series']['series'], 'data'))));
     }
 
@@ -492,7 +708,7 @@ class CallDashboardServiceTest extends TestCase
         $this->insertCdr([
             'xml_cdr_uuid' => 'known-group-answered', 'ring_group_uuid' => $groupId,
             'call_center_queue_uuid' => $queueId, 'extension_uuid' => $extensionId,
-            'status' => 'answered', 'start_epoch' => $at,
+            'status' => 'missed', 'start_epoch' => $at,
         ]);
         $this->insertCdr([
             'xml_cdr_uuid' => 'known-extension-answered', 'extension_uuid' => $extensionId,
@@ -500,7 +716,9 @@ class CallDashboardServiceTest extends TestCase
         ]);
         $this->insertCdr([
             'xml_cdr_uuid' => 'known-group-missed', 'ring_group_uuid' => $groupId,
-            'status' => 'no_answer', 'start_epoch' => $at,
+            'status' => 'no_answer', 'bridge_uuid' => null, 'missed_call' => true,
+            'sip_hangup_disposition' => 'send_bye', 'hangup_cause' => 'NORMAL_CLEARING',
+            'billsec' => 0, 'start_epoch' => $at,
         ]);
         $this->insertCdr([
             'xml_cdr_uuid' => 'unknown-group', 'ring_group_uuid' => $missingGroup,
@@ -552,6 +770,21 @@ class CallDashboardServiceTest extends TestCase
         return app(CallDashboardService::class);
     }
 
+    private function resultTotals(array $dashboard): array
+    {
+        return collect($dashboard['results'])->pluck('total', 'key')->all();
+    }
+
+    private function resultTotal(array $dashboard, string $key): int
+    {
+        return (int) ($this->resultTotals($dashboard)[$key] ?? 0);
+    }
+
+    private function resultRow(array $dashboard, string $key): array
+    {
+        return collect($dashboard['results'])->firstWhere('key', $key);
+    }
+
     private function grant(array $permissions): void
     {
         session(['permissions' => array_map(fn ($name) => (object) ['permission_name' => $name], $permissions)]);
@@ -589,11 +822,14 @@ class CallDashboardServiceTest extends TestCase
             'call_center_queue_uuid' => null,
             'ring_group_uuid' => null,
             'sip_call_id' => (string) Str::uuid(),
+            'bridge_uuid' => (string) Str::uuid(),
             'start_epoch' => $this->epoch('2026-12-06 10:00:00'),
+            'end_epoch' => null,
             'billsec' => 30,
             'waitsec' => 5,
             'status' => 'answered',
             'hangup_cause' => 'NORMAL_CLEARING',
+            'sip_hangup_disposition' => null,
             'voicemail_message' => false,
             'missed_call' => false,
             'cc_side' => null,

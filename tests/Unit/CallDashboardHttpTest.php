@@ -39,11 +39,14 @@ class CallDashboardHttpTest extends TestCase
             $table->string('call_center_queue_uuid')->nullable();
             $table->string('ring_group_uuid')->nullable();
             $table->string('sip_call_id')->nullable();
+            $table->string('bridge_uuid')->nullable();
             $table->integer('start_epoch')->nullable();
+            $table->integer('end_epoch')->nullable();
             $table->integer('billsec')->nullable();
             $table->integer('waitsec')->nullable();
             $table->string('status')->nullable();
             $table->string('hangup_cause')->nullable();
+            $table->string('sip_hangup_disposition')->nullable();
             $table->boolean('voicemail_message')->nullable();
             $table->boolean('missed_call')->nullable();
             $table->string('cc_side')->nullable();
@@ -128,8 +131,8 @@ class CallDashboardHttpTest extends TestCase
         $this->assertSame('CallDashboard', $response->json('component'));
         $props = $response->json('props');
         $this->assertSame(self::TIMEZONE, $props['timezone']);
-        $this->assertStringEndsWith('/__call-dashboard', $props['routes']['current_page']);
-        $this->assertStringEndsWith('/__call-dashboard/data', $props['routes']['data_route']);
+        $this->assertStringEndsWith('call-dashboard', $props['routes']['current_page']);
+        $this->assertStringEndsWith('call-dashboard/data', $props['routes']['data_route']);
         $this->assertArrayNotHasKey('permissions', $props);
         $this->assertSame(
             ['101 - Alice', '102 - Zoe'],
@@ -141,15 +144,16 @@ class CallDashboardHttpTest extends TestCase
     {
         $at = Carbon::parse('2026-12-06 10:00:00', self::TIMEZONE)->getTimestamp();
         foreach ([
-            ['a', 'inbound', 'answered', 60],
-            ['b', 'inbound', 'no_answer', 0],
-            ['c', 'outbound', 'answered', 120],
-        ] as [$uuid, $direction, $status, $billsec]) {
+            ['a', 'inbound', 'answered', 60, 'bridge-a'],
+            ['b', 'inbound', 'no_answer', 0, null],
+            ['c', 'outbound', 'answered', 120, 'bridge-c'],
+        ] as [$uuid, $direction, $status, $billsec, $bridge]) {
             DB::table('v_xml_cdr')->insert([
                 'xml_cdr_uuid' => $uuid,
                 'domain_uuid' => self::DOMAIN,
                 'direction' => $direction,
                 'sip_call_id' => $uuid,
+                'bridge_uuid' => $bridge,
                 'start_epoch' => $at,
                 'billsec' => $billsec,
                 'waitsec' => 10,
@@ -166,7 +170,7 @@ class CallDashboardHttpTest extends TestCase
                     Carbon::parse('2026-12-05 00:00:00', self::TIMEZONE)->toIso8601String(),
                     Carbon::parse('2026-12-11 23:59:59', self::TIMEZONE)->toIso8601String(),
                 ],
-                'status' => 'answered',
+                'result' => 'answered',
             ],
         ]);
         $response = $this->withSession([
@@ -185,5 +189,12 @@ class CallDashboardHttpTest extends TestCase
         ])->getJson('/__call-dashboard/data?filter[direction]=sideways')
             ->assertStatus(422)
             ->assertJsonValidationErrors(['filter.direction']);
+
+        $this->withSession([
+            'domain_uuid' => self::DOMAIN,
+            'permissions' => [(object) ['permission_name' => 'call_dashboard_view']],
+        ])->getJson('/__call-dashboard/data?filter[result]=sideways')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['filter.result']);
     }
 }
