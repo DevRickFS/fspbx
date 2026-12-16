@@ -1,0 +1,610 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Models\User;
+use App\Services\CallDashboardService;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class CallDashboardServiceTest extends TestCase
+{
+    private const DOMAIN = '11111111-1111-4111-8111-111111111111';
+    private const OTHER_DOMAIN = '22222222-2222-4222-8222-222222222222';
+    private const TIMEZONE = 'America/Araguaina';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config([
+            'database.default' => 'call_dashboard_test',
+            'database.connections.call_dashboard_test' => [
+                'driver' => 'sqlite',
+                'database' => ':memory:',
+                'prefix' => '',
+            ],
+            'cache.default' => 'array',
+            'session.driver' => 'array',
+        ]);
+        DB::purge('call_dashboard_test');
+
+        Schema::create('v_xml_cdr', function (Blueprint $table) {
+            $table->string('xml_cdr_uuid')->primary();
+            $table->string('domain_uuid')->nullable();
+            $table->string('direction')->nullable();
+            $table->string('extension_uuid')->nullable();
+            $table->string('call_center_queue_uuid')->nullable();
+            $table->string('ring_group_uuid')->nullable();
+            $table->string('sip_call_id')->nullable();
+            $table->integer('start_epoch')->nullable();
+            $table->integer('billsec')->nullable();
+            $table->integer('waitsec')->nullable();
+            $table->string('status')->nullable();
+            $table->string('hangup_cause')->nullable();
+            $table->boolean('voicemail_message')->nullable();
+            $table->boolean('missed_call')->nullable();
+            $table->string('cc_side')->nullable();
+            $table->string('cc_agent_bridged')->nullable();
+            $table->string('cc_cause')->nullable();
+            $table->string('cc_cancel_reason')->nullable();
+            $table->string('originating_leg_uuid')->nullable();
+            $table->string('cc_member_session_uuid')->nullable();
+            $table->string('cc_callback_attempt_uuid')->nullable();
+        });
+        Schema::create('v_call_center_queues', function (Blueprint $table) {
+            $table->string('call_center_queue_uuid');
+            $table->string('domain_uuid');
+            $table->string('queue_extension')->nullable();
+            $table->string('queue_name')->nullable();
+        });
+        Schema::create('v_ring_groups', function (Blueprint $table) {
+            $table->string('ring_group_uuid');
+            $table->string('domain_uuid');
+            $table->string('ring_group_extension')->nullable();
+            $table->string('ring_group_name')->nullable();
+        });
+        Schema::create('v_extensions', function (Blueprint $table) {
+            $table->string('extension_uuid');
+            $table->string('domain_uuid');
+            $table->string('extension')->nullable();
+            $table->string('effective_caller_id_name')->nullable();
+        });
+
+        session(['domain_uuid' => self::DOMAIN, 'permissions' => []]);
+        app()->setLocale('en-us');
+        Cache::put(self::DOMAIN.'_timeZone', self::TIMEZONE, 86400);
+        Cache::put(self::OTHER_DOMAIN.'_timeZone', self::TIMEZONE, 86400);
+    }
+
+    protected function tearDown(): void
+    {
+        DB::disconnect('call_dashboard_test');
+        parent::tearDown();
+    }
+
+    public function test_counting_rule_excludes_lose_race_and_secondary_legs_but_keeps_callbacks_and_null_hangup(): void
+    {
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $this->insertCdr(['xml_cdr_uuid' => 'main-null-hangup', 'start_epoch' => $at, 'hangup_cause' => null]);
+        $this->insertCdr(['xml_cdr_uuid' => 'lose-race', 'start_epoch' => $at, 'hangup_cause' => 'LOSE_RACE']);
+        $this->insertCdr(['xml_cdr_uuid' => 'secondary-origin', 'start_epoch' => $at, 'originating_leg_uuid' => 'parent']);
+        $this->insertCdr(['xml_cdr_uuid' => 'secondary-queue', 'start_epoch' => $at, 'cc_member_session_uuid' => 'session']);
+        $this->insertCdr(['xml_cdr_uuid' => 'callback-direct', 'start_epoch' => $at, 'cc_callback_attempt_uuid' => 'attempt-a']);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'callback-with-parent',
+            'start_epoch' => $at,
+            'originating_leg_uuid' => 'parent',
+            'cc_member_session_uuid' => 'session',
+            'cc_callback_attempt_uuid' => 'attempt-b',
+        ]);
+        $this->insertCdr(['xml_cdr_uuid' => 'other-domain', 'domain_uuid' => self::OTHER_DOMAIN, 'start_epoch' => $at]);
+
+        $result = $this->service()->dashboard(self::DOMAIN, $this->range());
+
+        $this->assertSame(3, $result['kpis']['total']);
+        $this->assertSame(3, $result['kpis']['answered']);
+    }
+
+    public function test_filters_and_breakdowns_cover_unclassified_unanswered_and_voicemail(): void
+    {
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'inbound-answered', 'direction' => 'inbound', 'status' => 'answered',
+            'start_epoch' => $at, 'billsec' => 120, 'waitsec' => 20, 'sip_call_id' => 'call-a',
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'outbound-answered', 'direction' => 'outbound', 'status' => 'answered',
+            'start_epoch' => $at, 'billsec' => 60, 'waitsec' => 10, 'sip_call_id' => 'call-b',
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'local-no-answer', 'direction' => 'local', 'status' => 'no_answer',
+            'start_epoch' => $at, 'billsec' => 0, 'waitsec' => 5, 'sip_call_id' => 'call-c',
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'unclassified-null-status', 'direction' => null, 'status' => null,
+            'hangup_cause' => null, 'start_epoch' => $at, 'billsec' => null, 'waitsec' => null,
+            'sip_call_id' => null,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'unclassified-other-direction', 'direction' => 'failed', 'status' => 'failed',
+            'start_epoch' => $at, 'billsec' => null, 'waitsec' => 3, 'sip_call_id' => 'call-d',
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'voicemail-row', 'direction' => 'inbound', 'status' => 'voicemail',
+            'voicemail_message' => true, 'start_epoch' => $at, 'billsec' => 30, 'waitsec' => 8,
+            'sip_call_id' => 'call-e',
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'voicemail-callback-requested', 'direction' => 'inbound', 'status' => 'callback_requested',
+            'voicemail_message' => true, 'start_epoch' => $at, 'billsec' => 30, 'waitsec' => 8,
+            'sip_call_id' => 'call-f',
+        ]);
+
+        $service = $this->service();
+        $all = $service->dashboard(self::DOMAIN, $this->range());
+        $this->assertSame(7, $all['kpis']['total']);
+        $this->assertSame(2, $all['kpis']['answered']);
+        $this->assertSame(5, $all['kpis']['unanswered']);
+
+        $inbound = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'inbound']));
+        $this->assertSame(3, $inbound['kpis']['total']);
+
+        $outbound = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'outbound']));
+        $this->assertSame(1, $outbound['kpis']['total']);
+
+        $local = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'local']));
+        $this->assertSame(1, $local['kpis']['total']);
+
+        $unclassified = $service->dashboard(self::DOMAIN, $this->range(['direction' => 'unclassified']));
+        $this->assertSame(2, $unclassified['kpis']['total']);
+
+        $answered = $service->dashboard(self::DOMAIN, $this->range(['status' => 'answered']));
+        $this->assertSame(2, $answered['kpis']['total']);
+
+        $unanswered = $service->dashboard(self::DOMAIN, $this->range(['status' => 'unanswered']));
+        $this->assertSame(5, $unanswered['kpis']['total']);
+
+        $noAnswer = $service->dashboard(self::DOMAIN, $this->range(['status' => 'no_answer']));
+        $this->assertSame(1, $noAnswer['kpis']['total']);
+
+        $voicemail = $service->dashboard(self::DOMAIN, $this->range(['status' => 'voicemail']));
+        $this->assertSame(1, $voicemail['kpis']['total']);
+        $this->assertSame([['key' => 'voicemail', 'total' => 1]], $voicemail['statuses']);
+
+        $directionTotals = collect($all['directions'])->pluck('total', 'key')->all();
+        $this->assertSame(['inbound' => 3, 'outbound' => 1, 'local' => 1, 'unclassified' => 2], $directionTotals);
+        $this->assertSame(7, array_sum($directionTotals));
+        $this->assertSame(7, array_sum(array_column($all['statuses'], 'total')));
+    }
+
+    public function test_filters_combine_direction_ring_group_and_status(): void
+    {
+        $groupId = '33333333-3333-4333-8333-333333333333';
+        DB::table('v_ring_groups')->insert([
+            'ring_group_uuid' => $groupId, 'domain_uuid' => self::DOMAIN,
+            'ring_group_extension' => '8000', 'ring_group_name' => 'Sales',
+        ]);
+        $at = $this->epoch('2026-12-06 10:00:00');
+        foreach ([
+            ['match', 'inbound', $groupId, 'answered'],
+            ['wrong-direction', 'outbound', $groupId, 'answered'],
+            ['wrong-group', 'inbound', '99999999-9999-4999-8999-999999999999', 'answered'],
+            ['wrong-status', 'inbound', $groupId, 'no_answer'],
+        ] as [$uuid, $direction, $group, $status]) {
+            $this->insertCdr([
+                'xml_cdr_uuid' => $uuid, 'direction' => $direction, 'ring_group_uuid' => $group,
+                'status' => $status, 'start_epoch' => $at,
+            ]);
+        }
+
+        $result = $this->service()->dashboard(self::DOMAIN, $this->range([
+            'direction' => 'inbound',
+            'ring_group_uuid' => $groupId,
+            'status' => 'answered',
+        ]));
+
+        $this->assertSame(1, $result['kpis']['total']);
+        $this->assertSame(['key' => 'inbound', 'total' => 1, 'answered' => 1], $result['directions'][0]);
+        $this->assertSame(1, array_sum(array_column($result['directions'], 'total')));
+        $this->assertSame([['key' => 'answered', 'total' => 1]], $result['statuses']);
+    }
+
+    public function test_cross_domain_rows_and_foreign_uuids_are_excluded_and_options_are_domain_scoped(): void
+    {
+        $ownQueue = '44444444-4444-4444-8444-444444444444';
+        $ownGroup = '55555555-5555-4555-8555-555555555555';
+        $ownExtension = '66666666-6666-4666-8666-666666666666';
+        $foreignQueue = '77777777-7777-4777-8777-777777777777';
+        $foreignGroup = '88888888-8888-4888-8888-888888888888';
+        $foreignExtension = '99999999-9999-4999-8999-999999999999';
+
+        DB::table('v_call_center_queues')->insert([
+            ['call_center_queue_uuid' => $ownQueue, 'domain_uuid' => self::DOMAIN, 'queue_extension' => '9000', 'queue_name' => 'Support'],
+            ['call_center_queue_uuid' => $foreignQueue, 'domain_uuid' => self::OTHER_DOMAIN, 'queue_extension' => '9100', 'queue_name' => 'Foreign Queue'],
+        ]);
+        DB::table('v_ring_groups')->insert([
+            ['ring_group_uuid' => $ownGroup, 'domain_uuid' => self::DOMAIN, 'ring_group_extension' => '8000', 'ring_group_name' => 'Sales'],
+            ['ring_group_uuid' => $foreignGroup, 'domain_uuid' => self::OTHER_DOMAIN, 'ring_group_extension' => '8100', 'ring_group_name' => 'Foreign Group'],
+        ]);
+        DB::table('v_extensions')->insert([
+            ['extension_uuid' => $ownExtension, 'domain_uuid' => self::DOMAIN, 'extension' => '100', 'effective_caller_id_name' => 'Alice'],
+            ['extension_uuid' => $foreignExtension, 'domain_uuid' => self::OTHER_DOMAIN, 'extension' => '200', 'effective_caller_id_name' => 'Bob'],
+        ]);
+
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'own-row', 'start_epoch' => $at,
+            'call_center_queue_uuid' => $ownQueue, 'ring_group_uuid' => $ownGroup, 'extension_uuid' => $ownExtension,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'current-domain-foreign-reference', 'start_epoch' => $at,
+            'call_center_queue_uuid' => $foreignQueue, 'ring_group_uuid' => $foreignGroup, 'extension_uuid' => $foreignExtension,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'other-domain-row', 'domain_uuid' => self::OTHER_DOMAIN, 'start_epoch' => $at,
+            'call_center_queue_uuid' => $ownQueue, 'ring_group_uuid' => $ownGroup, 'extension_uuid' => $ownExtension,
+        ]);
+
+        $service = $this->service();
+        $all = $service->dashboard(self::DOMAIN, $this->range());
+        $this->assertSame(2, $all['kpis']['total']);
+
+        foreach ([
+            ['call_center_queue_uuid', $foreignQueue],
+            ['ring_group_uuid', $foreignGroup],
+            ['extension_uuid', $foreignExtension],
+        ] as [$filter, $uuid]) {
+            $result = $service->dashboard(self::DOMAIN, $this->range([$filter => $uuid]));
+            $this->assertSame(0, $result['kpis']['total'], $filter);
+        }
+
+        $this->assertSame(1, $service->dashboard(self::DOMAIN, $this->range(['call_center_queue_uuid' => $ownQueue]))['kpis']['total']);
+        $this->assertSame(1, $service->dashboard(self::DOMAIN, $this->range(['ring_group_uuid' => $ownGroup]))['kpis']['total']);
+        $this->assertSame(1, $service->dashboard(self::DOMAIN, $this->range(['extension_uuid' => $ownExtension]))['kpis']['total']);
+
+        $options = $service->filterOptions(self::DOMAIN);
+        $this->assertSame([['value' => $ownQueue, 'label' => '9000 - Support']], $options['queues']);
+        $this->assertSame([['value' => $ownGroup, 'label' => '8000 - Sales']], $options['ring_groups']);
+        $this->assertSame([['value' => $ownExtension, 'label' => '100 - Alice']], $options['extensions']);
+    }
+
+    public function test_self_records_force_own_extension_and_no_extension_sees_zero(): void
+    {
+        $ownExtension = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        $otherExtension = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        DB::table('v_extensions')->insert([
+            ['extension_uuid' => $ownExtension, 'domain_uuid' => self::DOMAIN, 'extension' => '100', 'effective_caller_id_name' => 'Alice'],
+            ['extension_uuid' => $otherExtension, 'domain_uuid' => self::DOMAIN, 'extension' => '200', 'effective_caller_id_name' => 'Bob'],
+        ]);
+
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $this->insertCdr(['xml_cdr_uuid' => 'own', 'extension_uuid' => $ownExtension, 'start_epoch' => $at]);
+        $this->insertCdr(['xml_cdr_uuid' => 'other', 'extension_uuid' => $otherExtension, 'start_epoch' => $at]);
+
+        $this->grant(['call_dashboard_view', 'xml_cdr_view_self_records']);
+        $user = new User();
+        $user->extension_uuid = $ownExtension;
+        auth()->setUser($user);
+
+        $service = $this->service();
+        $result = $service->dashboard(self::DOMAIN, $this->range(['extension_uuid' => $otherExtension]));
+        $this->assertSame(1, $result['kpis']['total']);
+        $this->assertSame(['key' => 'inbound', 'total' => 1, 'answered' => 1], $result['directions'][0]);
+        $this->assertSame(
+            [['value' => $ownExtension, 'label' => '100 - Alice']],
+            $service->filterOptions(self::DOMAIN)['extensions']
+        );
+
+        $userWithoutExtension = new User();
+        $userWithoutExtension->extension_uuid = null;
+        auth()->setUser($userWithoutExtension);
+
+        $empty = $service->dashboard(self::DOMAIN, $this->range(['extension_uuid' => $ownExtension]));
+        $this->assertSame(0, $empty['kpis']['total']);
+        $this->assertSame([], $service->filterOptions(self::DOMAIN)['extensions']);
+    }
+
+    public function test_view_all_records_permission_keeps_self_restriction_disabled(): void
+    {
+        $ownExtension = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        $otherExtension = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $this->insertCdr(['xml_cdr_uuid' => 'own', 'extension_uuid' => $ownExtension, 'start_epoch' => $at]);
+        $this->insertCdr(['xml_cdr_uuid' => 'other', 'extension_uuid' => $otherExtension, 'start_epoch' => $at]);
+
+        $this->grant(['call_dashboard_view', 'xml_cdr_view_self_records', 'xml_cdr_view_all_records']);
+        $user = new User();
+        $user->extension_uuid = $ownExtension;
+        auth()->setUser($user);
+
+        $result = $this->service()->dashboard(self::DOMAIN, $this->range());
+        $this->assertSame(2, $result['kpis']['total']);
+    }
+
+    public function test_kpis_averages_unique_calls_and_zero_state(): void
+    {
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-1', 'status' => 'answered', 'billsec' => 100, 'waitsec' => 20,
+            'sip_call_id' => 'shared-call', 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'answered-2', 'status' => 'answered', 'billsec' => 140, 'waitsec' => null,
+            'sip_call_id' => 'shared-call', 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'unanswered-1', 'status' => 'no_answer', 'billsec' => 0, 'waitsec' => 10,
+            'sip_call_id' => null, 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'unanswered-2', 'status' => 'busy', 'billsec' => 999, 'waitsec' => null,
+            'sip_call_id' => null, 'start_epoch' => $at,
+        ]);
+
+        $result = $this->service()->dashboard(self::DOMAIN, $this->range());
+        $this->assertSame(4, $result['kpis']['total']);
+        $this->assertSame(2, $result['kpis']['answered']);
+        $this->assertSame(2, $result['kpis']['unanswered']);
+        $this->assertEqualsWithDelta(0.5, $result['kpis']['answer_rate'], 0.0001);
+        $this->assertEqualsWithDelta(120.0, $result['kpis']['avg_talk_seconds'], 0.0001);
+        $this->assertEqualsWithDelta(15.0, $result['kpis']['avg_wait_seconds'], 0.0001);
+        $this->assertSame(3, $result['kpis']['unique_calls']);
+
+        $empty = $this->service()->dashboard(self::DOMAIN, $this->range(['direction' => 'local']));
+        $this->assertSame(0, $empty['kpis']['total']);
+        $this->assertSame(0, $empty['kpis']['answered']);
+        $this->assertSame(0, $empty['kpis']['unanswered']);
+        $this->assertNull($empty['kpis']['answer_rate']);
+        $this->assertNull($empty['kpis']['avg_talk_seconds']);
+        $this->assertNull($empty['kpis']['avg_wait_seconds']);
+        $this->assertSame(0, $empty['kpis']['unique_calls']);
+        $this->assertSame(0, array_sum(array_column($empty['directions'], 'total')));
+        $this->assertSame([], $empty['statuses']);
+        $this->assertSame(0, array_sum(array_merge(...array_column($empty['series']['series'], 'data'))));
+    }
+
+    public function test_time_series_uses_hourly_buckets_up_to_48_hours_and_daily_buckets_above(): void
+    {
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'late-night', 'direction' => 'inbound',
+            'start_epoch' => $this->epoch('2026-12-05 23:30:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'after-midnight', 'direction' => 'outbound',
+            'start_epoch' => $this->epoch('2026-12-06 00:30:00'),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'unclassified', 'direction' => null,
+            'start_epoch' => $this->epoch('2026-12-07 12:00:00'),
+        ]);
+
+        $service = $this->service();
+        $hourly = $service->dashboard(self::DOMAIN, $this->range(
+            ['dateRange' => $this->dateRange('2026-12-05 00:00:00', '2026-12-06 23:59:59')]
+        ));
+        $this->assertSame('hour', $hourly['period']['granularity']);
+        $this->assertContains('2026-12-05 23', $hourly['series']['buckets']);
+        $this->assertContains('2026-12-06 00', $hourly['series']['buckets']);
+        $this->assertCount(48, $hourly['series']['buckets']);
+        $this->assertSame(2, array_sum(array_merge(...array_column($hourly['series']['series'], 'data'))));
+        $this->assertSame(['inbound', 'outbound', 'local', 'unclassified'], array_column($hourly['series']['series'], 'key'));
+
+        $seriesByKey = collect($hourly['series']['series'])->keyBy('key');
+        $buckets = $hourly['series']['buckets'];
+        $this->assertSame(1, $seriesByKey['inbound']['data'][array_search('2026-12-05 23', $buckets, true)]);
+        $this->assertSame(1, $seriesByKey['outbound']['data'][array_search('2026-12-06 00', $buckets, true)]);
+        $this->assertSame(0, $seriesByKey['inbound']['data'][array_search('2026-12-06 00', $buckets, true)]);
+
+        $daily = $service->dashboard(self::DOMAIN, $this->range());
+        $this->assertSame('day', $daily['period']['granularity']);
+        $this->assertSame('2026-12-05', $daily['series']['buckets'][0]);
+        $dailySeries = collect($daily['series']['series'])->keyBy('key');
+        $dailyBuckets = $daily['series']['buckets'];
+        $this->assertSame(1, $dailySeries['inbound']['data'][array_search('2026-12-05', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries['outbound']['data'][array_search('2026-12-06', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries['unclassified']['data'][array_search('2026-12-07', $dailyBuckets, true)]);
+        $this->assertSame(3, array_sum(array_merge(...array_column($daily['series']['series'], 'data'))));
+        $this->assertSame($daily['kpis']['total'], array_sum(array_merge(...array_column($daily['series']['series'], 'data'))));
+    }
+
+    public function test_time_series_uses_account_timezone_day_rollover_with_fractional_offset(): void
+    {
+        $timezone = 'Asia/Kathmandu';
+        Cache::put(self::DOMAIN.'_timeZone', $timezone, 86400);
+
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'before-midnight',
+            'direction' => 'inbound',
+            'start_epoch' => Carbon::parse('2026-12-05 23:50:00', $timezone)->getTimestamp(),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'after-midnight',
+            'direction' => 'outbound',
+            'start_epoch' => Carbon::parse('2026-12-06 00:05:00', $timezone)->getTimestamp(),
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'late-next-day',
+            'direction' => 'local',
+            'start_epoch' => Carbon::parse('2026-12-06 23:55:00', $timezone)->getTimestamp(),
+        ]);
+
+        $service = $this->service();
+        $hourly = $service->dashboard(self::DOMAIN, $this->range([
+            'dateRange' => [
+                Carbon::parse('2026-12-05 00:00:00', $timezone)->toIso8601String(),
+                Carbon::parse('2026-12-06 23:59:59', $timezone)->toIso8601String(),
+            ],
+        ]));
+        $this->assertSame($timezone, $hourly['period']['timezone']);
+        $this->assertSame('hour', $hourly['period']['granularity']);
+
+        $hourlySeries = collect($hourly['series']['series'])->keyBy('key');
+        $hourlyBuckets = $hourly['series']['buckets'];
+        $this->assertSame(1, $hourlySeries['inbound']['data'][array_search('2026-12-05 23', $hourlyBuckets, true)]);
+        $this->assertSame(0, $hourlySeries['inbound']['data'][array_search('2026-12-06 00', $hourlyBuckets, true)]);
+        $this->assertSame(1, $hourlySeries['outbound']['data'][array_search('2026-12-06 00', $hourlyBuckets, true)]);
+        $this->assertSame(1, $hourlySeries['local']['data'][array_search('2026-12-06 23', $hourlyBuckets, true)]);
+        $this->assertSame(3, array_sum(array_merge(...array_column($hourly['series']['series'], 'data'))));
+
+        $daily = $service->dashboard(self::DOMAIN, $this->range([
+            'dateRange' => [
+                Carbon::parse('2026-12-05 00:00:00', $timezone)->toIso8601String(),
+                Carbon::parse('2026-12-08 23:59:59', $timezone)->toIso8601String(),
+            ],
+        ]));
+        $this->assertSame('day', $daily['period']['granularity']);
+
+        $dailySeries = collect($daily['series']['series'])->keyBy('key');
+        $dailyBuckets = $daily['series']['buckets'];
+        $this->assertSame(1, $dailySeries['inbound']['data'][array_search('2026-12-05', $dailyBuckets, true)]);
+        $this->assertSame(0, $dailySeries['inbound']['data'][array_search('2026-12-06', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries['outbound']['data'][array_search('2026-12-06', $dailyBuckets, true)]);
+        $this->assertSame(1, $dailySeries['local']['data'][array_search('2026-12-06', $dailyBuckets, true)]);
+        $this->assertSame(3, array_sum(array_merge(...array_column($daily['series']['series'], 'data'))));
+    }
+
+    public function test_rankings_show_names_unknown_uuids_and_limit_to_ten(): void
+    {
+        $at = $this->epoch('2026-12-06 10:00:00');
+        $groupId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+        $missingGroup = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+        $queueId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+        $extensionId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+        DB::table('v_ring_groups')->insert([
+            'ring_group_uuid' => $groupId, 'domain_uuid' => self::DOMAIN,
+            'ring_group_extension' => '8000', 'ring_group_name' => 'Sales',
+        ]);
+        DB::table('v_call_center_queues')->insert([
+            'call_center_queue_uuid' => $queueId, 'domain_uuid' => self::DOMAIN,
+            'queue_extension' => '9000', 'queue_name' => 'Support',
+        ]);
+        DB::table('v_extensions')->insert([
+            'extension_uuid' => $extensionId, 'domain_uuid' => self::DOMAIN,
+            'extension' => '100', 'effective_caller_id_name' => 'Alice',
+        ]);
+
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'known-group-answered', 'ring_group_uuid' => $groupId,
+            'call_center_queue_uuid' => $queueId, 'extension_uuid' => $extensionId,
+            'status' => 'answered', 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'known-extension-answered', 'extension_uuid' => $extensionId,
+            'status' => 'answered', 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'known-group-missed', 'ring_group_uuid' => $groupId,
+            'status' => 'no_answer', 'start_epoch' => $at,
+        ]);
+        $this->insertCdr([
+            'xml_cdr_uuid' => 'unknown-group', 'ring_group_uuid' => $missingGroup,
+            'status' => 'answered', 'start_epoch' => $at,
+        ]);
+        for ($i = 1; $i <= 12; $i++) {
+            $uuid = sprintf('10101010-1010-4010-8010-%012d', $i);
+            DB::table('v_extensions')->insert([
+                'extension_uuid' => $uuid, 'domain_uuid' => self::DOMAIN,
+                'extension' => (string) (200 + $i), 'effective_caller_id_name' => 'Agent '.$i,
+            ]);
+            $this->insertCdr([
+                'xml_cdr_uuid' => 'extra-'.$i, 'extension_uuid' => $uuid,
+                'status' => 'answered', 'start_epoch' => $at,
+            ]);
+        }
+
+        $rankings = $this->service()->dashboard(self::DOMAIN, $this->range())['rankings'];
+        $this->assertSame([
+            'uuid' => $groupId, 'label' => '8000 - Sales', 'total' => 2, 'answered' => 1,
+        ], $rankings['ring_groups'][0]);
+        $unknown = collect($rankings['ring_groups'])->firstWhere('uuid', $missingGroup);
+        $this->assertSame('Unknown', $unknown['label']);
+        $this->assertSame([
+            'uuid' => $queueId, 'label' => '9000 - Support', 'total' => 1, 'answered' => 1,
+        ], $rankings['queues'][0]);
+        $this->assertSame('100 - Alice', collect($rankings['extensions'])->firstWhere('uuid', $extensionId)['label']);
+        $this->assertSame(2, collect($rankings['extensions'])->firstWhere('uuid', $extensionId)['total']);
+        $this->assertCount(10, $rankings['extensions']);
+    }
+
+    public function test_default_period_is_seven_days_in_account_timezone(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-16 15:00:00', self::TIMEZONE));
+        try {
+            [$start, $end, $timezone] = $this->service()->defaultPeriod(self::DOMAIN);
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $this->assertSame(self::TIMEZONE, $timezone);
+        $this->assertSame('2026-12-10 03:00:00', $start->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-17 02:59:59', $end->format('Y-m-d H:i:s'));
+        $this->assertSame('UTC', $start->getTimezone()->getName());
+    }
+
+    private function service(): CallDashboardService
+    {
+        return app(CallDashboardService::class);
+    }
+
+    private function grant(array $permissions): void
+    {
+        session(['permissions' => array_map(fn ($name) => (object) ['permission_name' => $name], $permissions)]);
+    }
+
+    private function epoch(string $local): int
+    {
+        return Carbon::parse($local, self::TIMEZONE)->getTimestamp();
+    }
+
+    private function dateRange(string $start, string $end): array
+    {
+        return [
+            Carbon::parse($start, self::TIMEZONE)->toIso8601String(),
+            Carbon::parse($end, self::TIMEZONE)->toIso8601String(),
+        ];
+    }
+
+    private function range(array $filters = []): array
+    {
+        return [
+            'filter' => array_merge([
+                'dateRange' => $this->dateRange('2026-12-05 00:00:00', '2026-12-11 23:59:59'),
+            ], $filters),
+        ];
+    }
+
+    private function insertCdr(array $overrides = []): void
+    {
+        $row = array_merge([
+            'xml_cdr_uuid' => (string) Str::uuid(),
+            'domain_uuid' => self::DOMAIN,
+            'direction' => 'inbound',
+            'extension_uuid' => null,
+            'call_center_queue_uuid' => null,
+            'ring_group_uuid' => null,
+            'sip_call_id' => (string) Str::uuid(),
+            'start_epoch' => $this->epoch('2026-12-06 10:00:00'),
+            'billsec' => 30,
+            'waitsec' => 5,
+            'status' => 'answered',
+            'hangup_cause' => 'NORMAL_CLEARING',
+            'voicemail_message' => false,
+            'missed_call' => false,
+            'cc_side' => null,
+            'cc_agent_bridged' => null,
+            'cc_cause' => null,
+            'cc_cancel_reason' => null,
+            'originating_leg_uuid' => null,
+            'cc_member_session_uuid' => null,
+            'cc_callback_attempt_uuid' => null,
+        ], $overrides);
+
+        DB::table('v_xml_cdr')->insert($row);
+    }
+}

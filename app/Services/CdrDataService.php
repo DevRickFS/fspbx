@@ -182,7 +182,7 @@ class CdrDataService
     }
 
 
-    protected function filterCallLegs($query, ?bool $hasCallbacks = null): void
+    public function filterCallLegs($query, ?bool $hasCallbacks = null): void
     {
         $query->where(function ($ordinary) {
             $ordinary->whereNull('cc_member_session_uuid')->whereNull('originating_leg_uuid');

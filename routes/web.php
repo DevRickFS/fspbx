@@ -42,6 +42,7 @@ use App\Http\Controllers\DynamicRouteController;
 use App\Http\Controllers\EmailTemplateController;
 use App\Http\Controllers\ExtensionsController;
 use App\Http\Controllers\ExtensionStatisticsController;
+use App\Http\Controllers\CallDashboardController;
 use App\Http\Controllers\FaxesController;
 use App\Http\Controllers\FaxInboxController;
 use App\Http\Controllers\FaxLogController;
@@ -209,6 +210,9 @@ Route::group(['middleware' => 'auth'], function () {
     Route::get('/extension-statistics', [ExtensionStatisticsController::class, 'index'])->name('extension-statistics.index');
     Route::get('/extension-statistics/data', [ExtensionStatisticsController::class, 'getData'])->name('extension-statistics.data');
     Route::get('/extension-statistics-export', [ExtensionStatisticsController::class, 'export'])->name('extension-statistics.export');
+
+    // Call Dashboard
+    Route::get('/call-dashboard', [CallDashboardController::class, 'index'])->name('call-dashboard.index');
 
     //Domains
     Route::get('domains/extensions', [DomainController::class, 'countExtensionsInDomains']);
