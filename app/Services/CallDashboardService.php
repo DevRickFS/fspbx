@@ -567,6 +567,8 @@ class CallDashboardService
             ->selectRaw('v_xml_cdr.start_epoch - (v_xml_cdr.start_epoch % 900) AS bucket_epoch')
             ->selectRaw("({$resultSql}) AS result_key")
             ->selectRaw('COUNT(*) AS total')
+            ->selectRaw('SUM(CASE WHEN v_xml_cdr.billsec IS NULL THEN 0 ELSE v_xml_cdr.billsec END) AS billsec_sum')
+            ->selectRaw('SUM(CASE WHEN v_xml_cdr.billsec IS NULL THEN 0 ELSE 1 END) AS billsec_count')
             ->groupByRaw('1, 2')
             ->get();
 
@@ -575,17 +577,45 @@ class CallDashboardService
         $buckets = $this->generateBuckets($localStart, $localEnd, $hourly);
 
         $seriesMap = [];
+        $answeredSums = array_fill_keys($buckets, 0.0);
+        $answeredCounts = array_fill_keys($buckets, 0);
         foreach (self::RESULTS as $result) {
             $seriesMap[$result] = array_fill_keys($buckets, 0);
         }
+
+        $hourSeriesMap = [];
+        $hourSums = [];
+        $hourCounts = [];
+        foreach (self::RESULTS as $result) {
+            $hourSeriesMap[$result] = [];
+        }
+        $firstHour = null;
+        $lastHour = null;
 
         foreach ($rows as $row) {
             $local = Carbon::createFromTimestamp((int) $row->bucket_epoch, 'UTC')
                 ->setTimezone($timezone ?: 'UTC');
             $bucket = $hourly ? $local->format('Y-m-d H') : $local->format('Y-m-d');
             $result = (string) $row->result_key;
-            if (isset($seriesMap[$result]) && array_key_exists($bucket, $seriesMap[$result])) {
-                $seriesMap[$result][$bucket] += (int) $row->total;
+            if (! isset($seriesMap[$result]) || ! array_key_exists($bucket, $seriesMap[$result])) {
+                continue;
+            }
+
+            $total = (int) $row->total;
+            $seriesMap[$result][$bucket] += $total;
+
+            $hour = (int) $local->format('G');
+            $firstHour = $firstHour === null ? $hour : min($firstHour, $hour);
+            $lastHour = $lastHour === null ? $hour : max($lastHour, $hour);
+            $hourSeriesMap[$result][$hour] = ($hourSeriesMap[$result][$hour] ?? 0) + $total;
+
+            if ($result === CallResultClassifier::ANSWERED) {
+                $sum = (float) $row->billsec_sum;
+                $count = (int) $row->billsec_count;
+                $answeredSums[$bucket] += $sum;
+                $answeredCounts[$bucket] += $count;
+                $hourSums[$hour] = ($hourSums[$hour] ?? 0.0) + $sum;
+                $hourCounts[$hour] = ($hourCounts[$hour] ?? 0) + $count;
             }
         }
 
@@ -597,10 +627,36 @@ class CallDashboardService
             ];
         }
 
+        $averageByBucket = [];
+        foreach ($buckets as $bucket) {
+            $count = $answeredCounts[$bucket];
+            $averageByBucket[] = $count > 0 ? $answeredSums[$bucket] / $count : null;
+        }
+
+        $hourBuckets = $firstHour === null ? [] : range($firstHour, $lastHour);
+        $hourSeries = [];
+        foreach (self::RESULTS as $result) {
+            $hourSeries[] = [
+                'key' => $result,
+                'data' => array_map(fn (int $hour) => $hourSeriesMap[$result][$hour] ?? 0, $hourBuckets),
+            ];
+        }
+        $hourAverages = [];
+        foreach ($hourBuckets as $hour) {
+            $count = $hourCounts[$hour] ?? 0;
+            $hourAverages[] = $count > 0 ? $hourSums[$hour] / $count : null;
+        }
+
         return [
             'granularity' => $hourly ? 'hour' : 'day',
             'buckets' => $buckets,
             'series' => $series,
+            'avg_talk_seconds' => $averageByBucket,
+            'hour_of_day' => [
+                'buckets' => $hourBuckets,
+                'series' => $hourSeries,
+                'avg_talk_seconds' => $hourAverages,
+            ],
         ];
     }
 
