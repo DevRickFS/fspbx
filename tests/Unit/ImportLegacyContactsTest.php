@@ -365,6 +365,235 @@ class ImportLegacyContactsTest extends TestCase
         return app(LegacyContactImporter::class)->run($domain, $country, $dryRun, $refresh);
     }
 
+    /**
+     * @return array<string, array<int, string>>
+     */
+    private function tableRows(string $output): array
+    {
+        $rows = [];
+        $seenHeader = false;
+
+        foreach (preg_split('/\R/', $output) as $line) {
+            $line = trim($line);
+            if (! str_starts_with($line, '|')) {
+                continue;
+            }
+
+            $cells = array_map('trim', explode('|', trim($line, '|')));
+            if (! $seenHeader) {
+                $seenHeader = true;
+                continue;
+            }
+
+            $rows[$cells[0]] = $cells;
+        }
+
+        return $rows;
+    }
+
+    public function test_all_domains_requires_exactly_one_domain_selector(): void
+    {
+        $writes = [];
+        DB::listen(function ($query) use (&$writes) {
+            if (preg_match('/^\s*(insert|update|delete|replace)\b/i', $query->sql)) {
+                $writes[] = $query->sql;
+            }
+        });
+
+        $exit = Artisan::call('contacts:import-legacy', []);
+        $this->assertSame(1, $exit);
+        $this->assertStringContainsString('--all-domains', Artisan::output());
+
+        $exit = Artisan::call('contacts:import-legacy', [
+            '--domain' => 'example.test',
+            '--all-domains' => true,
+        ]);
+        $this->assertSame(1, $exit);
+        $this->assertStringContainsString('--all-domains', Artisan::output());
+
+        $this->assertSame([], $writes);
+        $this->assertSame(0, DB::table('v_domains')->count());
+    }
+
+    public function test_all_domains_uses_domain_country_otherwise_country_option_and_isolates_failures(): void
+    {
+        $beta = $this->createDomain('beta.test', 'US');
+        $alpha = $this->createDomain('alpha.test');
+        $this->setSetting($alpha, 'country', 'US', false);
+        $gamma = $this->createDomain('gamma.test', 'AR');
+        $this->createDomain('delta.test');
+
+        $betaContact = $this->addLegacyContact($beta, ['contact_name_given' => 'Beta']);
+        $this->addLegacyPhone($beta, $betaContact, ['phone_number' => '4155550134']);
+        $alphaContact = $this->addLegacyContact($alpha, ['contact_name_given' => 'Alpha']);
+        $alphaPhone = $this->addLegacyPhone($alpha, $alphaContact, ['phone_number' => '11987654321']);
+        $gammaContact = $this->addLegacyContact($gamma, ['contact_name_given' => 'Gamma']);
+
+        $exit = Artisan::call('contacts:import-legacy', ['--all-domains' => true]);
+        $output = Artisan::output();
+        $rows = $this->tableRows($output);
+
+        $this->assertSame(1, $exit);
+        $this->assertSame(['alpha.test', 'beta.test', 'gamma.test', 'Total'], array_keys($rows));
+        $this->assertStringContainsString('Domains without legacy contacts: 1', $output);
+        $this->assertStringStartsWith('FAILED: ', $rows['alpha.test'][2]);
+        $this->assertStringContainsString('No country configured', $rows['alpha.test'][2]);
+        $this->assertSame('US (domain setting)', $rows['beta.test'][1]);
+        $this->assertSame('AR (domain setting)', $rows['gamma.test'][1]);
+        $this->assertSame('ok', $rows['beta.test'][2]);
+        $this->assertSame('ok', $rows['gamma.test'][2]);
+        $this->assertSame('1', $rows['beta.test'][3]);
+        $this->assertSame('1', $rows['gamma.test'][3]);
+        $this->assertSame('-', $rows['alpha.test'][3]);
+        $this->assertSame('2', $rows['Total'][3]);
+        $this->assertSame(2, DB::table('contacts')->count());
+        $this->assertSame(0, DB::table('contacts')->where('contact_uuid', $alphaContact)->count());
+        $this->assertSame('+14155550134', DB::table('contact_phones')->value('phone_number'));
+
+        $exit = Artisan::call('contacts:import-legacy', [
+            '--all-domains' => true,
+            '--country' => 'BR',
+        ]);
+        $output = Artisan::output();
+        $rows = $this->tableRows($output);
+
+        $this->assertSame(0, $exit);
+        $this->assertSame('BR (--country)', $rows['alpha.test'][1]);
+        $this->assertSame('US (domain setting)', $rows['beta.test'][1]);
+        $this->assertSame('AR (domain setting)', $rows['gamma.test'][1]);
+        $this->assertSame('ok', $rows['alpha.test'][2]);
+        $this->assertSame('1', $rows['alpha.test'][3]);
+        $this->assertSame('1', $rows['beta.test'][4]);
+        $this->assertSame('1', $rows['gamma.test'][4]);
+        $this->assertSame('1', $rows['Total'][3]);
+        $this->assertSame('2', $rows['Total'][4]);
+        $this->assertSame(3, DB::table('contacts')->count());
+        $this->assertSame(1, DB::table('contacts')->where('contact_uuid', $gammaContact)->count());
+        $this->assertSame(
+            '+5511987654321',
+            DB::table('contact_phones')->where('phone_uuid', $alphaPhone)->value('phone_number')
+        );
+        $this->assertSame(
+            '+14155550134',
+            DB::table('contact_phones')->where('phoneable_id', $betaContact)->value('phone_number')
+        );
+    }
+
+    public function test_all_domains_is_idempotent_and_refresh_only_updates_changed_rows(): void
+    {
+        $one = $this->createDomain('one.test', 'BR');
+        $two = $this->createDomain('two.test', 'BR');
+        $oneContact = $this->addLegacyContact($one, ['contact_name_given' => 'One']);
+        $onePhone = $this->addLegacyPhone($one, $oneContact, ['phone_number' => '11987654321']);
+        $this->addLegacyEmail($one, $oneContact, ['email_address' => 'one@example.com']);
+        $twoContact = $this->addLegacyContact($two, ['contact_name_given' => 'Two']);
+        $this->addLegacyPhone($two, $twoContact, ['phone_number' => '11987654322']);
+
+        $first = Artisan::call('contacts:import-legacy', ['--all-domains' => true]);
+        $this->assertSame(0, $first);
+        $rows = $this->tableRows(Artisan::output());
+        $this->assertSame('1', $rows['one.test'][3]);
+        $this->assertSame('1', $rows['two.test'][3]);
+        $this->assertSame('2', $rows['Total'][3]);
+        $this->assertSame('2', $rows['Total'][8]);
+        $this->assertSame('1', $rows['Total'][10]);
+
+        $writes = [];
+        DB::listen(function ($query) use (&$writes) {
+            if (preg_match('/^\s*(insert|update|delete|replace)\b/i', $query->sql)) {
+                $writes[] = $query->sql;
+            }
+        });
+        $second = Artisan::call('contacts:import-legacy', ['--all-domains' => true]);
+        $rows = $this->tableRows(Artisan::output());
+        $this->assertSame(0, $second);
+        $this->assertSame([], $writes);
+        $this->assertSame('0', $rows['one.test'][3]);
+        $this->assertSame('1', $rows['one.test'][4]);
+        $this->assertSame('0', $rows['Total'][3]);
+        $this->assertSame('2', $rows['Total'][4]);
+        $this->assertSame('0', $rows['Total'][8]);
+        $this->assertSame('2', $rows['Total'][9]);
+        $this->assertSame('0', $rows['Total'][10]);
+        $this->assertSame('1', $rows['Total'][11]);
+
+        DB::table('contacts')->where('contact_uuid', $oneContact)->update(['first_name' => 'Edited']);
+        DB::table('contact_phones')->where('phone_uuid', $onePhone)->update(['label' => 'fax']);
+        $twoUpdatedAt = DB::table('contacts')->where('contact_uuid', $twoContact)->value('updated_at');
+
+        Artisan::call('contacts:import-legacy', ['--all-domains' => true]);
+        $this->assertSame('Edited', DB::table('contacts')->where('contact_uuid', $oneContact)->value('first_name'));
+        $this->assertSame('fax', DB::table('contact_phones')->where('phone_uuid', $onePhone)->value('label'));
+
+        $refresh = Artisan::call('contacts:import-legacy', [
+            '--all-domains' => true,
+            '--refresh' => true,
+        ]);
+        $rows = $this->tableRows(Artisan::output());
+        $this->assertSame(0, $refresh);
+        $this->assertSame('1', $rows['one.test'][5]);
+        $this->assertSame('0', $rows['two.test'][5]);
+        $this->assertSame('1', $rows['Total'][5]);
+        $this->assertSame('One', DB::table('contacts')->where('contact_uuid', $oneContact)->value('first_name'));
+        $this->assertSame('work', DB::table('contact_phones')->where('phone_uuid', $onePhone)->value('label'));
+        $this->assertSame($twoUpdatedAt, DB::table('contacts')->where('contact_uuid', $twoContact)->value('updated_at'));
+    }
+
+    public function test_all_domains_dry_run_writes_nothing_and_omits_private_values(): void
+    {
+        $one = $this->createDomain('dryone.test', 'BR');
+        $two = $this->createDomain('drytwo.test', 'BR');
+        $contact = $this->addLegacyContact($one, [
+            'contact_name_given' => 'Maria',
+            'contact_organization' => 'Acme',
+        ]);
+        $this->addLegacyPhone($one, $contact, ['phone_number' => '11987654321']);
+        $this->addLegacyEmail($one, $contact, ['email_address' => 'private@example.com']);
+        $this->addLegacyAddress($one, $contact, ['address_street' => 'Rua A']);
+        $nameless = $this->addLegacyContact($two, []);
+        $this->addLegacyContact($two, ['contact_name_given' => 'Second']);
+
+        $tables = ['contacts', 'contact_phones', 'contact_emails', 'contact_addresses', 'organizations'];
+        $before = [];
+        foreach ($tables as $table) {
+            $before[$table] = DB::table($table)->count();
+        }
+
+        $writes = [];
+        DB::listen(function ($query) use (&$writes) {
+            if (preg_match('/^\s*(insert|update|delete|replace)\b/i', $query->sql)) {
+                $writes[] = $query->sql;
+            }
+        });
+
+        $exit = Artisan::call('contacts:import-legacy', [
+            '--all-domains' => true,
+            '--dry-run' => true,
+        ]);
+        $output = Artisan::output();
+        $rows = $this->tableRows($output);
+
+        $this->assertSame(0, $exit);
+        $this->assertSame([], $writes);
+        $this->assertStringContainsString('Mode: dry-run', $output);
+        $this->assertStringContainsString('Country (source)', $output);
+        $this->assertStringContainsString('Addresses created', $output);
+        $this->assertStringContainsString('Domains without legacy contacts: 0', $output);
+        $this->assertSame('1', $rows['dryone.test'][3]);
+        $this->assertSame('1', $rows['drytwo.test'][3]);
+        $this->assertSame('1', $rows['Total'][6]);
+        $this->assertSame('1', $rows['Total'][12]);
+        $this->assertStringNotContainsString('11987654321', $output);
+        $this->assertStringNotContainsString('5511987654321', $output);
+        $this->assertStringNotContainsString('private@example.com', $output);
+        $this->assertStringNotContainsString($contact, $output);
+        $this->assertStringNotContainsString($nameless, $output);
+
+        foreach ($tables as $table) {
+            $this->assertSame($before[$table], DB::table($table)->count());
+        }
+    }
+
     public function test_reports_a_country_for_dry_run_and_never_writes(): void
     {
         $domain = $this->createDomain('dryrun.test', 'BR');
