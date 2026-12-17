@@ -42,6 +42,7 @@ class DefaultMenu
                     ['title' => __('Basic Dialer', [], $locale), 'link' => '/basic-dialer', 'groups' => ['superadmin', 'admin']],
                     ['title' => __('Basic Queues', [], $locale), 'link' => '/basic-queues', 'groups' => ['superadmin', 'admin']],
                     ['title' => __('Bridges', [], $locale), 'link' => '/bridges', 'groups' => ['superadmin']],
+                    ['title' => __('Contacts', [], $locale), 'link' => '/contacts', 'groups' => ['superadmin', 'admin']],
                     ['title' => __('Call Block', [], $locale), 'link' => '/call-blocks', 'groups' => ['superadmin', 'admin', 'user']],
                     ['title' => __('Call History', [], $locale), 'link' => '/call-detail-records', 'groups' => ['superadmin', 'admin', 'user']],
                     ['title' => __('Call Flows', [], $locale), 'link' => '/call-flows', 'groups' => ['superadmin', 'admin']],

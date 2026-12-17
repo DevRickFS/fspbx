@@ -32,6 +32,7 @@ use App\Http\Controllers\ConferenceControlController;
 use App\Http\Controllers\ConferenceProfileController;
 use App\Http\Controllers\ConferenceRoomController;
 use App\Http\Controllers\ConferenceSessionController;
+use App\Http\Controllers\ContactBookController;
 use App\Http\Controllers\ContactController;
 use App\Http\Controllers\CustomerNotesController;
 use App\Http\Controllers\DatabaseTransactionController;
@@ -947,6 +948,15 @@ Route::group(['middleware' => ['auth:sanctum', 'api.cookie.auth']], function () 
     Route::post('domains/{domain}/settings/bulk-toggle', [DomainSettingsController::class, 'bulkToggle'])->name('domains.settings.bulk.toggle');
     Route::post('domains/{domain}/settings/copy', [DomainSettingsController::class, 'copy'])->name('domains.settings.copy');
     Route::post('domains/{domain}/settings/reload', [DomainSettingsController::class, 'reload'])->name('domains.settings.reload');
+
+    // Contact book (native Contacts page)
+    Route::get('/contact-book/data', [ContactBookController::class, 'getData'])->name('contact-book.data');
+    Route::post('/contact-book/select-all', [ContactBookController::class, 'selectAll'])->name('contact-book.select.all');
+    Route::post('/contact-book/bulk-delete', [ContactBookController::class, 'bulkDelete'])->name('contact-book.bulk.delete');
+    Route::get('/contact-book/{contact}', [ContactBookController::class, 'show'])->name('contact-book.show');
+    Route::post('/contact-book', [ContactBookController::class, 'store'])->name('contact-book.store');
+    Route::put('/contact-book/{contact}', [ContactBookController::class, 'update'])->name('contact-book.update');
+    Route::delete('/contact-book/{contact}', [ContactBookController::class, 'destroy'])->name('contact-book.destroy');
 
     // Contacts
     Route::post('contacts', [ContactController::class, 'store'])->name('contacts.store');
