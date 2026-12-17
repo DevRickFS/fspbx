@@ -356,6 +356,27 @@ class LegacyContactImporter
     }
 
     /**
+     * Read a domain's own enabled country setting without running an import.
+     * Used by --all-domains to decide whether the domain setting overrides the
+     * --country fallback.
+     */
+    public function domainCountrySetting(string $domain): ?string
+    {
+        $row = $this->findDomain(trim($domain));
+        if (! $row) {
+            return null;
+        }
+
+        $previous = $this->domainUuid;
+        $this->domainUuid = (string) $row->domain_uuid;
+        try {
+            return $this->settingValue('country');
+        } finally {
+            $this->domainUuid = $previous;
+        }
+    }
+
+    /**
      * A domain's own enabled setting. The system default setting is never used
      * here: a missing per-domain country must abort instead of importing with
      * the wrong country.
