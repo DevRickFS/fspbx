@@ -26,6 +26,7 @@ use App\Http\Controllers\ConferenceControlController;
 use App\Http\Controllers\ConferenceProfileController;
 use App\Http\Controllers\ConferenceRoomController;
 use App\Http\Controllers\ConferenceSessionController;
+use App\Http\Controllers\ContactBookController;
 use App\Http\Controllers\CsrfTokenController;
 use App\Http\Controllers\DatabaseTransactionController;
 use App\Http\Controllers\DashboardController;
@@ -380,6 +381,9 @@ Route::group(['middleware' => 'auth'], function () {
 
     //Phonebooks
     Route::get('phonebooks', [PhonebookManagerController::class, 'index'])->name('phonebooks.index');
+
+    //Contacts
+    Route::get('contacts', [ContactBookController::class, 'index'])->name('contacts.index');
 
     //Phone Numbers
     Route::get('phone-numbers', [PhoneNumbersController::class, 'index'])->name('phone-numbers.index');
