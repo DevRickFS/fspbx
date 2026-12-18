@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\HotelRoom;
 use App\Models\Extensions;
+use App\Models\CallTranscription;
 use Illuminate\Support\Arr;
 use Illuminate\Http\Request;
 use App\Jobs\TranscribeCdrJob;
@@ -15,6 +16,7 @@ use App\Models\CallTranscriptionProviderConfig;
 use App\Services\CallTranscriptionConfigService;
 use App\Http\Requests\StoreAssemblyAiConfigRequest;
 use App\Http\Requests\StoreTranscriptionOptionsRequest;
+use App\Services\CallTranscription\AccessibleCdrResolver;
 use App\Services\CallTranscription\CallTranscriptionService;
 
 class CallTranscriptionController extends Controller
@@ -335,10 +337,30 @@ class CallTranscriptionController extends Controller
             'options'     => ['nullable', 'array'],
         ]);
 
+        if (! userCheckPermission('transcription_create')) {
+            return response()->json([
+                'messages' => ['error' => [__('You do not have permission to transcribe recordings.')]],
+            ], 403);
+        }
+
         try {
+            $cdr = app(AccessibleCdrResolver::class)->find($data['uuid'], [
+                'xml_cdr_uuid',
+                'domain_uuid',
+                'extension_uuid',
+                'record_name',
+                'record_path',
+            ]);
+
+            if (! $cdr || empty($cdr->record_name)) {
+                return response()->json([
+                    'messages' => ['error' => [__('Recording not found.')]],
+                ], 404);
+            }
+
             TranscribeCdrJob::dispatch(
                 $data['uuid'],
-                $data['domain_uuid'] ?? null,
+                $cdr->domain_uuid,
                 $data['options'] ?? []
             );
 
@@ -367,7 +389,29 @@ class CallTranscriptionController extends Controller
             'uuid'        => ['required', 'uuid'],
         ]);
 
+        if (! userCheckPermission('transcription_summary')) {
+            return response()->json([
+                'messages' => ['error' => [__('You do not have permission to summarize recordings.')]],
+            ], 403);
+        }
+
         try {
+            $transcription = CallTranscription::find($data['uuid']);
+
+            if (! $transcription) {
+                return response()->json([
+                    'messages' => ['error' => [__('Transcription not found.')]],
+                ], 404);
+            }
+
+            $cdr = app(AccessibleCdrResolver::class)->find((string) $transcription->xml_cdr_uuid);
+
+            if (! $cdr) {
+                return response()->json([
+                    'messages' => ['error' => [__('Transcription not found.')]],
+                ], 404);
+            }
+
             // Dispatch the job for summaries
             dispatch(new \App\Jobs\SummarizeCallTranscription($data['uuid']))->onQueue('transcriptions');
 
