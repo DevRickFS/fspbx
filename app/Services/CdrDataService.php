@@ -565,6 +565,12 @@ class CdrDataService
             return;
         }
 
+        // Inbound answered calls the PBX handled without bridging to a person.
+        if ($status === 'no_attendant') {
+            $query->whereRaw(CdrStatus::noAttendantSql());
+            return;
+        }
+
         // Voicemail is an existing message-left filter, independent of queue outcome.
         if ($status === 'voicemail') {
             $query->where('voicemail_message', true)

@@ -458,6 +458,7 @@ const callDirections = [
 ]
 
 const statusOptions = [
+    { name: trans('No attendant'), value: 'no_attendant' },
     { name: trans('Answered'), value: 'answered' },
     { name: trans('No Answer'), value: 'no_answer' },
     { name: trans('Cancelled'), value: 'cancelled' },
