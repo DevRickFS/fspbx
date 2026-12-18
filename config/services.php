@@ -100,6 +100,7 @@ return [
         'calls_per_minute' => (int) env('GROQ_CALLS_PER_MINUTE', 8),
         'no_speech_prob' => (float) env('GROQ_NO_SPEECH_PROB', 0.6),
         'min_avg_logprob' => (float) env('GROQ_MIN_AVG_LOGPROB', -1.0),
+        'download_verify_ssl' => filter_var(env('GROQ_DOWNLOAD_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
     ],
 
     'keygen' => [

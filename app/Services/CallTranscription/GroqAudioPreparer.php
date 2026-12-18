@@ -3,6 +3,7 @@
 namespace App\Services\CallTranscription;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 use Throwable;
@@ -29,9 +30,18 @@ class GroqAudioPreparer
     {
         $path = rtrim($dir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'audio-' . bin2hex(random_bytes(8));
 
+        $verifySsl = app()->bound('config')
+            ? (bool) config('services.groq.download_verify_ssl', true)
+            : true;
+
         try {
-            $response = Http::timeout($timeoutSeconds)->sink($path)->get($url);
-        } catch (Throwable) {
+            $response = Http::timeout($timeoutSeconds)
+                ->sink($path)
+                ->withOptions(['verify' => $verifySsl])
+                ->get($url);
+        } catch (Throwable $e) {
+            Log::warning('Groq audio download failed', ['error' => class_basename($e)]);
+
             $this->deleteFile($path);
 
             throw new RuntimeException('Audio download failed.');

@@ -4,10 +4,13 @@ namespace Tests\Unit;
 
 use App\Services\CallTranscription\GroqAudioPreparer;
 use App\Services\CallTranscription\GroqAudioTooLargeException;
+use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 use Throwable;
@@ -31,6 +34,13 @@ class GroqAudioPreparerTest extends TestCase
         Facade::setFacadeApplication($app);
         Facade::clearResolvedInstance(HttpFactory::class);
         $app->instance(HttpFactory::class, new HttpFactory());
+        $app->instance('config', new Repository([
+            'services' => [
+                'groq' => [
+                    'download_verify_ssl' => true,
+                ],
+            ],
+        ]));
 
         $this->preparer = new GroqAudioPreparer();
         $this->workDir = $this->preparer->makeWorkDir();
@@ -201,6 +211,51 @@ class GroqAudioPreparerTest extends TestCase
         $this->assertStringContainsString('500', $caught->getMessage());
         $this->assertStringNotContainsString('secret-body', $caught->getMessage());
         $this->assertStringNotContainsString('https://', $caught->getMessage());
+    }
+
+    public function test_download_connection_failure_logs_only_exception_class_and_hides_url(): void
+    {
+        $url = 'https://audio.example/private-download-token';
+        $logger = new class {
+            public array $warnings = [];
+
+            public function warning($message, array $context = []): void
+            {
+                $this->warnings[] = ['message' => $message, 'context' => $context];
+            }
+        };
+        Log::swap($logger);
+
+        try {
+            Http::preventStrayRequests();
+            Http::fake([
+                $url => function () use ($url) {
+                    throw new ConnectionException('Could not connect to ' . $url);
+                },
+            ]);
+
+            $caught = null;
+
+            try {
+                $this->preparer->download($url, $this->workDir, 1000, 5);
+            } catch (\RuntimeException $exception) {
+                $caught = $exception;
+            }
+
+            $this->assertInstanceOf(\RuntimeException::class, $caught);
+            $this->assertSame('Audio download failed.', $caught->getMessage());
+            $this->assertStringNotContainsString($url, $caught->getMessage());
+            $this->assertCount(1, $logger->warnings);
+            $this->assertSame('Groq audio download failed', $logger->warnings[0]['message']);
+            $this->assertSame(['error' => 'ConnectionException'], $logger->warnings[0]['context']);
+
+            $logged = json_encode($logger->warnings[0]);
+            $this->assertStringNotContainsString($url, $logged);
+            $this->assertStringNotContainsString('audio.example', $logged);
+            $this->assertStringNotContainsString('Could not connect', $logged);
+        } finally {
+            Log::clearResolvedInstance('log');
+        }
     }
 
     public function test_remove_dir_deletes_work_directory(): void
