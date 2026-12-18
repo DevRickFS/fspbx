@@ -207,9 +207,9 @@ class CdrsController extends Controller
     public function getRecordingOptions(CallRecordingUrlService $urlService)
     {
         try {
-            // Get item data
-            $item = $this->model::where($this->model->getKeyName(), request('item_uuid'))
-                ->select([
+            $item = app(\App\Services\CallTranscription\AccessibleCdrResolver::class)->find(
+                (string) request('item_uuid'),
+                [
                     'xml_cdr_uuid',
                     'extension_uuid',
                     'domain_uuid',
@@ -224,24 +224,38 @@ class CdrsController extends Controller
                     'record_path',
                     'record_name',
                     'record_length',
-                ])
-                ->with([
-                    'extension:extension_uuid,extension,effective_caller_id_name',
-                ])
-                ->with([
-                    'callTranscription:uuid,xml_cdr_uuid,status,error_message,result_payload,summary_status,summary_error,summary_payload'
-                ])
-                ->first();
+                ]
+            );
 
-            // logger($item);
-
-            // If item doesn't exist throw and error 
             if (!$item) {
-                throw new \Exception(__("Failed to fetch item details. Item not found"));
+                return response()->json([
+                    'success' => false,
+                    'errors' => ['server' => [__('Failed to fetch item details')]]
+                ], 404);
             }
 
-            // Add a temporary URL for the audio file (S3 or Local)
-            $urls = $urlService->urlsForCdr($item->xml_cdr_uuid, 600); // 10 minutes
+            $item->load([
+                'extension:extension_uuid,extension,effective_caller_id_name',
+                'callTranscription:uuid,xml_cdr_uuid,status,error_message,result_payload,summary_status,summary_error,summary_payload',
+            ]);
+
+            $permissions = $this->getUserPermissions();
+
+            $canPlayRecording = userCheckPermission('call_recording_play');
+            $canDownloadRecording = userCheckPermission('call_recording_download');
+
+            if ($canPlayRecording || $canDownloadRecording) {
+                $urls = $urlService->urlsForCdr($item->xml_cdr_uuid, 600); // 10 minutes
+            } else {
+                $urls = [
+                    'audio_url' => null,
+                    'download_url' => null,
+                    'filename' => $item->record_name ? basename((string) $item->record_name) : null,
+                ];
+            }
+
+            $audioUrl = $canPlayRecording ? ($urls['audio_url'] ?? null) : null;
+            $downloadUrl = $canDownloadRecording ? ($urls['download_url'] ?? null) : null;
 
             $routes = [
                 'transcribe_route' => route('cdrs.recording.transcribe'),
@@ -255,37 +269,39 @@ class CdrsController extends Controller
 
             // Build a lean transcription payload
             $transcription = null;
-            if ($isCallTranscriptionServiceEnabled && $item->callTranscription) {
+            if ($isCallTranscriptionServiceEnabled && $item->callTranscription && $permissions['transcription_view']) {
+                $canReadTranscription = $permissions['transcription_read'];
+                $callTranscription = $item->callTranscription;
+
                 $transcription = [
-                    'uuid'         => $item->callTranscription->uuid,
-                    'status'       => $item->callTranscription->status,
-                    'error_message' => $item->callTranscription->error_message,
-                    'text'         => data_get($item->callTranscription->result_payload, 'text'),
-                    'utterances'   => data_get($item->callTranscription->result_payload, 'utterances', []),
-                    'summary_status'       => $item->callTranscription->summary_status,
-                    'summary'         => data_get($item->callTranscription->summary_payload, 'summary'),
-                    'key_points'         => data_get($item->callTranscription->summary_payload, 'key_points'),
-                    'action_items'         => data_get($item->callTranscription->summary_payload, 'action_items'),
-                    'decisions_made'         => data_get($item->callTranscription->summary_payload, 'decisions_made'),
-                    'compliance_flags'         => data_get($item->callTranscription->summary_payload, 'compliance_flags'),
-                    'sentiment_overall'         => data_get($item->callTranscription->summary_payload, 'sentiment_overall'),
-
+                    'uuid' => $callTranscription->uuid,
+                    'status' => $callTranscription->status,
+                    'error_message' => $callTranscription->error_message,
+                    'text' => $canReadTranscription ? data_get($callTranscription->result_payload, 'text') : null,
+                    'utterances' => $canReadTranscription ? data_get($callTranscription->result_payload, 'utterances', []) : [],
+                    'summary_status' => $callTranscription->summary_status,
+                    'summary' => $canReadTranscription ? data_get($callTranscription->summary_payload, 'summary') : null,
+                    'key_points' => $canReadTranscription ? data_get($callTranscription->summary_payload, 'key_points') : null,
+                    'action_items' => $canReadTranscription ? data_get($callTranscription->summary_payload, 'action_items') : null,
+                    'decisions_made' => $canReadTranscription ? data_get($callTranscription->summary_payload, 'decisions_made') : null,
+                    'compliance_flags' => $canReadTranscription ? data_get($callTranscription->summary_payload, 'compliance_flags') : null,
+                    'sentiment_overall' => $canReadTranscription ? data_get($callTranscription->summary_payload, 'sentiment_overall') : null,
                 ];
-
-                // keep big blob out of the response entirely
-                unset($item->callTranscription->result_payload);
             }
+
+            // Never expose raw transcription payloads through the CDR relation.
+            $item->unsetRelation('callTranscription');
 
             // Construct the itemOptions object
             return response()->json([
                 'item'        => $item,
-                'audio_url'   => $urls['audio_url'],
-                'download_url' => $urls['download_url'],
+                'audio_url'   => $audioUrl,
+                'download_url' => $downloadUrl,
                 'isCallTranscriptionServiceEnabled'       => $isCallTranscriptionServiceEnabled,
                 'transcription' => $transcription,
-                'filename'    => $urls['filename'],
+                'filename'    => $urls['filename'] ?? null,
                 'routes' => $routes,
-                'permissions' => $this->getUserPermissions(),
+                'permissions' => $permissions,
             ]);
 
             return $itemOptions;
