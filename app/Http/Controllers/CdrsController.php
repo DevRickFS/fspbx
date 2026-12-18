@@ -14,6 +14,7 @@ use App\Services\PhoneNumberService;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\Storage;
 use App\Services\CallRecordingUrlService;
+use App\Services\CdrStatus;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use App\Services\CallTranscription\CallTranscriptionService;
 
@@ -143,6 +144,7 @@ class CdrsController extends Controller
                     'cc_agent_bridged',
                     'sip_hangup_disposition',
                     'status',
+                    'bridge_uuid',
                     'record_name',
                     'record_path',
                     ...$this->cdrDataService->timelineSelectColumns(),
@@ -156,6 +158,10 @@ class CdrsController extends Controller
             if (!$item) {
                 throw new \Exception(__("Failed to fetch item details. Item not found"));
             }
+
+            // Same column rule as the list (CdrStatus::noAttendantSql()).
+            $item->no_attendant = CdrStatus::noAttendantFromAttributes($item->getAttributes());
+            $item->makeHidden('bridge_uuid');
 
             $this->item_domain_uuid = $item->domain_uuid;
 

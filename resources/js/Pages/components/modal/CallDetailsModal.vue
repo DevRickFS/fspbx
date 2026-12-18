@@ -43,14 +43,12 @@
                                             <span
                                                 :class="['inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-sm font-medium', statusTone.badge]">
                                                 <span :class="['h-1.5 w-1.5 rounded-full', statusTone.dot]" aria-hidden="true" />
-                                                {{ statusLabel(item.status) }}
-                                            </span>
-                                            <span v-if="unansweredNote"
-                                                class="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-sm font-medium text-amber-700"
-                                                :title="unansweredNote.hint">
-                                                {{ unansweredNote.label }}
+                                                {{ noAttendant ? $t('No attendant') : statusLabel(item.status) }}
                                             </span>
                                         </div>
+                                        <p v-if="unansweredExplanation" class="mt-1 text-sm text-gray-500">
+                                            {{ unansweredExplanation }}
+                                        </p>
                                     </div>
                                     <div class="flex flex-wrap items-center gap-2">
                                         <button v-if="canPlayRecording && hasRecording" type="button"
@@ -356,7 +354,14 @@ const headerContext = computed(() => [
     props.item?.start_date ? trans(':date at :time', { date: props.item.start_date, time: props.item.start_time }) : null,
 ].filter(Boolean).join(' · '));
 
+// The column rule decides "no attendant" (same as the list); the call flow only
+// chooses the explanatory sentence. The stored status stays "answered".
+const noAttendant = computed(() => Boolean(props.item?.no_attendant));
+
 const statusTone = computed(() => {
+    if (noAttendant.value) {
+        return { badge: 'bg-amber-50 text-amber-700', dot: 'bg-amber-500' };
+    }
     switch (props.item?.status) {
         case 'answered':
             return { badge: 'bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' };
@@ -396,14 +401,14 @@ const answeredBy = computed(() => {
 });
 
 // The PBX answers an inbound call itself (menu, greeting), so the CDR says
-// "answered" even when no person ever picked up. The status is left as stored;
-// this only adds a note so the history does not overstate what happened.
+// "answered" even when no person ever picked up. The badge says so; the flow
+// only explains where the call ended.
 const NOTE_BLOCKING_STEPS = ['voicemail', 'virtual_fax', 'contact_center_queue', 'park', 'callback_agent', 'callback_customer'];
 const NOTE_RINGING_STEPS = ['extension', 'ring_group', 'misc_destination', 'call_intercept'];
 
-const unansweredNote = computed(() => {
+const unansweredExplanation = computed(() => {
     const item = props.item;
-    if (!item || item.status !== 'answered' || item.direction !== 'inbound' || item.callback_timeline) return null;
+    if (!item || !noAttendant.value || item.callback_timeline) return null;
 
     const allFlows = item.call_flow ?? [];
     if (!allFlows.length || allFlows.some(isAnsweredStep)) return null;
@@ -420,16 +425,10 @@ const unansweredNote = computed(() => {
     if (types.some((type) => NOTE_BLOCKING_STEPS.includes(type))) return null;
 
     if (types.some((type) => NOTE_RINGING_STEPS.includes(type))) {
-        return {
-            label: trans('Nobody answered'),
-            hint: trans('The system answered this call and it rang the destination, but nobody picked up.'),
-        };
+        return trans('The system answered this call and it rang the destination, but nobody picked up.');
     }
     if (types.includes('auto_receptionist')) {
-        return {
-            label: trans('Menu only'),
-            hint: trans('The call ended in the menu, without reaching anyone.'),
-        };
+        return trans('The call ended in the menu, without reaching anyone.');
     }
     return null;
 });
