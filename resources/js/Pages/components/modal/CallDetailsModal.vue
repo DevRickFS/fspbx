@@ -45,6 +45,11 @@
                                                 <span :class="['h-1.5 w-1.5 rounded-full', statusTone.dot]" aria-hidden="true" />
                                                 {{ statusLabel(item.status) }}
                                             </span>
+                                            <span v-if="unansweredNote"
+                                                class="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-sm font-medium text-amber-700"
+                                                :title="unansweredNote.hint">
+                                                {{ unansweredNote.label }}
+                                            </span>
                                         </div>
                                     </div>
                                     <div class="flex flex-wrap items-center gap-2">
@@ -388,6 +393,37 @@ const answeredBy = computed(() => {
         name: flow.dialplan_app_type === 'call_intercept' ? (flow.dialplan_name || numberLabel(flow)) : nameWithNumber(flow),
         via: flow.dialplan_app_type === 'call_intercept' ? flow.dialplan_app : null,
     };
+});
+
+// The PBX answers an inbound call itself (menu, greeting), so the CDR says
+// "answered" even when no person ever picked up. The status is left as stored;
+// this only adds a note so the history does not overstate what happened.
+const NOTE_BLOCKING_STEPS = ['voicemail', 'virtual_fax', 'contact_center_queue', 'park', 'callback_agent', 'callback_customer'];
+const NOTE_RINGING_STEPS = ['extension', 'ring_group', 'misc_destination', 'call_intercept'];
+
+const unansweredNote = computed(() => {
+    const item = props.item;
+    if (!item || item.status !== 'answered' || item.direction !== 'inbound' || item.callback_timeline) return null;
+
+    const flows = item.call_flow ?? [];
+    if (!flows.length || flows.some(isAnsweredStep)) return null;
+
+    const types = flows.map((flow) => flow.dialplan_app_type);
+    if (types.some((type) => NOTE_BLOCKING_STEPS.includes(type))) return null;
+
+    if (types.some((type) => NOTE_RINGING_STEPS.includes(type))) {
+        return {
+            label: trans('Nobody answered'),
+            hint: trans('The system answered this call and it rang the destination, but nobody picked up.'),
+        };
+    }
+    if (types.includes('auto_receptionist')) {
+        return {
+            label: trans('Menu only'),
+            hint: trans('The call ended in the menu, without reaching anyone.'),
+        };
+    }
+    return null;
 });
 
 const stepTones = {
