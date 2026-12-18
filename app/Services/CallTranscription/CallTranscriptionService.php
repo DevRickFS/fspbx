@@ -96,6 +96,18 @@ class CallTranscriptionService
                 'response_payload' => ['provider' => 'groq', 'status' => 'completed'],
             ]);
 
+            if (config('services.groq.summary_enabled')) {
+                $row->update([
+                    'summary_status' => 'pending',
+                    'summary_error' => null,
+                    'summary_requested_at' => now(),
+                ]);
+
+                dispatch(new \App\Jobs\SummarizeCallTranscription($row->uuid))->onQueue('transcriptions');
+
+                return;
+            }
+
             if (trim((string) config('services.openai.api_key')) === '') {
                 $row->update([
                     'summary_status' => 'failed',
@@ -176,6 +188,15 @@ class CallTranscriptionService
     {
         $config = $this->getCachedConfig($domainUuid);
         return ! empty($config['enabled']) && ! empty($config['auto_transcribe']);
+    }
+
+    public function dispatchTranscriptionEmailIfEnabled(\App\Models\CallTranscription $row): void
+    {
+        $cfg = $this->emailDeliveryConfig($row->domain_uuid ?? null);
+
+        if ($cfg['enabled'] && !empty($cfg['email'])) {
+            \App\Jobs\SendTranscriptionEmail::dispatch($row->uuid, $cfg['email']);
+        }
     }
 
     public function emailDeliveryConfig(?string $domainUuid): array
