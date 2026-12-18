@@ -25,6 +25,26 @@ final class CdrStatus
         return $status;
     }
 
+    /**
+     * Inbound call the PBX answered itself (menu, announcement) that never
+     * bridged to a person. Same rule as noAttendantFromAttributes().
+     */
+    public static function noAttendantSql(): string
+    {
+        return "(v_xml_cdr.direction = 'inbound' AND coalesce(v_xml_cdr.bridge_uuid::text, '') = '' AND ("
+            .self::sql().") = 'answered')";
+    }
+
+    /**
+     * Attribute-side mirror of noAttendantSql(); keep both in sync.
+     */
+    public static function noAttendantFromAttributes(array $attributes): bool
+    {
+        return ($attributes['direction'] ?? null) === 'inbound'
+            && (string) ($attributes['bridge_uuid'] ?? '') === ''
+            && self::fromAttributes($attributes) === 'answered';
+    }
+
     public static function sql(): string
     {
         $outcome = QueueCallOutcome::sql();

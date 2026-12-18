@@ -218,10 +218,10 @@
 
                         <!-- <TableField class="whitespace-nowrap px-2 py-2 text-sm text-gray-500" :text="row.status" /> -->
                         <TableField class="whitespace-nowrap px-2 py-2 text-sm text-gray-500">
-                            <Badge :text="statusLabel(row.status)"
-                                :backgroundColor="statusBadgeConfig[row.status]?.backgroundColor || 'bg-blue-50'"
-                                :textColor="statusBadgeConfig[row.status]?.textColor || 'text-blue-700'"
-                                :ringColor="statusBadgeConfig[row.status]?.ringColor || 'ring-blue-600/20'" />
+                            <Badge :text="isNoAttendant(row) ? $t('No attendant') : statusLabel(row.status)"
+                                :backgroundColor="rowStatusBadgeConfig(row).backgroundColor"
+                                :textColor="rowStatusBadgeConfig(row).textColor"
+                                :ringColor="rowStatusBadgeConfig(row).ringColor" />
                             <!-- Only add what the badge doesn't say: a queue outcome can replace the Voicemail status. -->
                             <template v-if="row.voicemail_message === true || row.voicemail_message === 'true'">
                                 <div v-if="row.status !== 'voicemail'" class="mt-1 text-xs text-gray-500">
@@ -229,8 +229,6 @@
                             </template>
                             <div v-else-if="row.status === 'voicemail'" class="mt-1 text-xs text-gray-500">
                                 {{ $t('No message left') }}</div>
-                            <div v-if="[true, 't', 'true', 1].includes(row.no_attendant)" class="mt-1 text-xs text-amber-700">
-                                {{ $t('No attendant') }}</div>
                         </TableField>
 
                         <TableField v-if="permissions.cdr_mos_view"
@@ -519,6 +517,12 @@ const statusLabel = (status) => {
             return status;
     }
 };
+
+const isNoAttendant = (row) => [true, 't', 'true', 1].includes(row.no_attendant);
+
+const rowStatusBadgeConfig = (row) => isNoAttendant(row)
+    ? { backgroundColor: 'bg-amber-50', textColor: 'text-amber-700', ringColor: 'ring-amber-600/20' }
+    : (statusBadgeConfig[row.status] || { backgroundColor: 'bg-blue-50', textColor: 'text-blue-700', ringColor: 'ring-blue-600/20' });
 
 const handleCallRecordingButtonClick = (uuid) => {
     showCallRecordingModal.value = true
