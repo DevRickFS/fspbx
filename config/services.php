@@ -87,6 +87,22 @@ return [
         'webhook_header_value' => env('ASSEMBLYAI_WEBHOOK_SECRET', ''),
     ],
 
+    'groq' => [
+        'api_key' => env('GROQ_API_KEY', ''),
+        'base_url' => env('GROQ_BASE_URL', 'https://api.groq.com/openai/v1'),
+        'transcription_model' => env('GROQ_TRANSCRIPTION_MODEL', 'whisper-large-v3-turbo'),
+        'transcription_language' => env('GROQ_TRANSCRIPTION_LANGUAGE', 'pt'),
+        'min_audio_seconds' => (int) env('GROQ_MIN_AUDIO_SECONDS', 20),
+        'max_audio_seconds' => (int) env('GROQ_MAX_AUDIO_SECONDS', 1800),
+        'max_upload_bytes' => (int) env('GROQ_MAX_UPLOAD_BYTES', 25165824),
+        'max_download_bytes' => (int) env('GROQ_MAX_DOWNLOAD_BYTES', 41943040),
+        'daily_audio_seconds' => (int) env('GROQ_DAILY_AUDIO_SECONDS', 24000),
+        'calls_per_minute' => (int) env('GROQ_CALLS_PER_MINUTE', 8),
+        'no_speech_prob' => (float) env('GROQ_NO_SPEECH_PROB', 0.6),
+        'min_avg_logprob' => (float) env('GROQ_MIN_AVG_LOGPROB', -1.0),
+        'download_verify_ssl' => filter_var(env('GROQ_DOWNLOAD_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
+    ],
+
     'keygen' => [
         'api_url' => env('KEYGEN_API_URL', 'https://api.keygen.sh'),
         'account_id' => env('KEYGEN_ACCOUNT_ID', 'f2ca6242-a55c-4949-9529-d7d591d3271a'),

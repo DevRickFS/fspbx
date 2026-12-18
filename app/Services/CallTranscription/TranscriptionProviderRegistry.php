@@ -57,6 +57,15 @@ class TranscriptionProviderRegistry
 
                 return new AssemblyAiService($conn, $opts);
 
+            case 'groq':
+                $svc = config('services.groq', []);
+
+                return new GroqTranscriptionService(
+                    $svc,
+                    app(GroqAudioPreparer::class),
+                    app(GroqUsageLimiter::class)
+                );
+
             default:
                 throw new RuntimeException("Unsupported transcription provider: {$providerKey}");
         }

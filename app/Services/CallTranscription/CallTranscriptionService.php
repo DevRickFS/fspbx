@@ -10,7 +10,7 @@ use App\Services\CallTranscription\TranscriptionProviderRegistry;
 
 class CallTranscriptionService
 {
-    public array $payload;
+    public array $payload = [];
 
     public function __construct(
         private TranscriptionProviderRegistry $registry,
@@ -39,6 +39,31 @@ class CallTranscriptionService
 
             $provider = $this->registry->make($providerKey, $providerCfg);
 
+            if ($provider instanceof \App\Services\Interfaces\SynchronousTranscriptionProviderInterface) {
+                $cdr = \App\Models\CDR::query()
+                    ->select('xml_cdr_uuid', 'domain_uuid', 'bridge_uuid', 'record_name')
+                    ->where('xml_cdr_uuid', $xmlCdrUuid)
+                    ->first();
+
+                if (!$cdr) {
+                    throw new RuntimeException('CDR not found.');
+                }
+
+                $check = $provider->eligibilityFor($cdr);
+                if (($check['eligible'] ?? false) !== true) {
+                    $this->payload = $provider->payload;
+
+                    return [
+                        'synchronous' => true,
+                        'id' => 'groq:' . \Illuminate\Support\Str::uuid(),
+                        'status' => 'failed',
+                        'category' => $check['category'] ?? 'not_eligible',
+                        'reason' => $check['reason'] ?? 'not_eligible',
+                        'message' => $check['message'] ?? 'Call is not eligible for transcription.',
+                    ];
+                }
+            }
+
             // Resolve recording URL (signed, expiring)
             $urls = $this->recordingUrlService->urlsForCdr($xmlCdrUuid, 600);
             $audioUrl = $urls['audio_url'] ?? null;
@@ -50,10 +75,65 @@ class CallTranscriptionService
             $this->payload = $provider->payload;
 
             return $response;
+        } catch (GroqRateLimitedException $e) {
+            throw $e;
         } catch (\Exception $e) {
             logger($e->getMessage());
             throw new \Exception($e->getMessage());
         }
+    }
+
+    public function completeSynchronous(\App\Models\CallTranscription $row, array $outcome): void
+    {
+        if (($outcome['status'] ?? null) === 'completed') {
+            $row->update([
+                'status' => 'completed',
+                'result_payload' => $outcome['result'] ?? null,
+                'completed_at' => now(),
+                'external_id' => $outcome['id'] ?? null,
+                'error_message' => null,
+                'request_payload' => $this->payload ?: null,
+                'response_payload' => ['provider' => 'groq', 'status' => 'completed'],
+            ]);
+
+            if (trim((string) config('services.openai.api_key')) === '') {
+                $row->update([
+                    'summary_status' => 'failed',
+                    'summary_error' => 'OpenAI API key is not configured. Call summary was not generated.',
+                ]);
+
+                return;
+            }
+
+            $row->update([
+                'summary_status' => 'pending',
+                'summary_error' => null,
+                'summary_requested_at' => now(),
+            ]);
+
+            dispatch(new \App\Jobs\SummarizeCallTranscription($row->uuid))->onQueue('transcriptions');
+
+            return;
+        }
+
+        $category = $outcome['category'] ?? 'not_eligible';
+
+        $update = [
+            'status' => 'failed',
+            'error_message' => $outcome['message'] ?? 'Transcription failed.',
+            'completed_at' => now(),
+            'request_payload' => $this->payload ?: null,
+            'response_payload' => [
+                'category' => $category,
+                'reason' => $outcome['reason'] ?? null,
+            ],
+        ];
+
+        if ($category !== 'daily_limit') {
+            $update['external_id'] = $outcome['id'] ?? null;
+        }
+
+        $row->update($update);
     }
 
     /** Build provider instance for read paths */
