@@ -405,8 +405,16 @@ const unansweredNote = computed(() => {
     const item = props.item;
     if (!item || item.status !== 'answered' || item.direction !== 'inbound' || item.callback_timeline) return null;
 
-    const flows = item.call_flow ?? [];
-    if (!flows.length || flows.some(isAnsweredStep)) return null;
+    const allFlows = item.call_flow ?? [];
+    if (!allFlows.length || allFlows.some(isAnsweredStep)) return null;
+
+    // A step that starts when the call ends never ran (the caller hung up as the
+    // call was handed over), so it says nothing about who was reached.
+    const total = Number(item.duration);
+    const flows = allFlows.filter((flow) => {
+        const at = parseOffset(flow.time_line);
+        return !(total > 0 && at !== null && at >= total);
+    });
 
     const types = flows.map((flow) => flow.dialplan_app_type);
     if (types.some((type) => NOTE_BLOCKING_STEPS.includes(type))) return null;

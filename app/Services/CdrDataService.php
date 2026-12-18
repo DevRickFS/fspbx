@@ -77,6 +77,10 @@ class CdrDataService
                 'sip_hangup_disposition',
                 'rtp_audio_in_mos',
                 'status',
+                // Inbound call the PBX answered itself (menu, announcement) that never
+                // reached a person: no bridged leg. Shown as a note under the status.
+                DB::raw("(v_xml_cdr.direction = 'inbound' AND coalesce(v_xml_cdr.bridge_uuid::text, '') = '' AND ("
+                    .CdrStatus::sql().") = 'answered') AS no_attendant"),
             ])
             ->with([
                 'domain:domain_uuid,domain_name,domain_description',

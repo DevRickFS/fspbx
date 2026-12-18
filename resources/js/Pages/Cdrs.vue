@@ -229,6 +229,8 @@
                             </template>
                             <div v-else-if="row.status === 'voicemail'" class="mt-1 text-xs text-gray-500">
                                 {{ $t('No message left') }}</div>
+                            <div v-if="[true, 't', 'true', 1].includes(row.no_attendant)" class="mt-1 text-xs text-amber-700">
+                                {{ $t('No attendant') }}</div>
                         </TableField>
 
                         <TableField v-if="permissions.cdr_mos_view"
