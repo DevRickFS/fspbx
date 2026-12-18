@@ -3930,6 +3930,7 @@ class DatabaseSeeder extends Seeder
         // Define the providers you want available by default
         $providers = [
             ['key' => 'assemblyai', 'name' => 'AssemblyAI', 'is_active' => true],
+            ['key' => 'groq', 'name' => 'Groq (Whisper)', 'is_active' => true],
             // add more here later, e.g. ['key' => 'whisper', 'name' => 'OpenAI Whisper', 'is_active' => true],
         ];
 

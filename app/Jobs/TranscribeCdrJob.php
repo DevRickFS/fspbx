@@ -10,6 +10,8 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use App\Services\CallTranscription\CallTranscriptionService;
+use App\Services\CallTranscription\GroqRateLimitedException;
+use Carbon\Carbon;
 use Exception;
 
 class TranscribeCdrJob implements ShouldQueue
@@ -19,6 +21,7 @@ class TranscribeCdrJob implements ShouldQueue
     public string $xmlCdrUuid;
     public ?string $domainUuid;
     public array $overrides;
+    public ?int $retryDeadline = null;
 
     /**
      * The number of times the job may be attempted.
@@ -71,6 +74,24 @@ class TranscribeCdrJob implements ShouldQueue
         $this->domainUuid = $domainUuid;
         $this->overrides  = $overrides;
         $this->onQueue('transcriptions');
+
+        try {
+            if (app(CallTranscriptionService::class)->currentProviderKey($domainUuid) === 'groq') {
+                $this->timeout = 80;
+                $this->retryDeadline = now()->addHours(6)->getTimestamp();
+            }
+        } catch (\Throwable) {
+            // Keep the AssemblyAI defaults when the provider cannot be resolved.
+        }
+    }
+
+    public function retryUntil(): ?\DateTimeInterface
+    {
+        if ($this->retryDeadline === null) {
+            return null;
+        }
+
+        return Carbon::createFromTimestamp($this->retryDeadline);
     }
 
     public function handle(CallTranscriptionService $service): void
@@ -100,7 +121,20 @@ class TranscribeCdrJob implements ShouldQueue
             );
     
             // 2) Kick off provider
-            $result = $service->transcribeCdr($this->xmlCdrUuid, $this->domainUuid, $this->overrides);
+            try {
+                $result = $service->transcribeCdr($this->xmlCdrUuid, $this->domainUuid, $this->overrides);
+            } catch (GroqRateLimitedException $e) {
+                CallTranscription::where('xml_cdr_uuid', $this->xmlCdrUuid)->update(['status' => 'pending']);
+                $this->release($e->getRetryAfterSeconds());
+
+                return;
+            }
+
+            if (data_get($result, 'synchronous') === true) {
+                $service->completeSynchronous($row, $result);
+
+                return;
+            }
 
             CallTranscription::where('xml_cdr_uuid', $this->xmlCdrUuid)->update([
                 'external_id'      => data_get($result, 'id'),
@@ -112,5 +146,25 @@ class TranscribeCdrJob implements ShouldQueue
         }, function () {
             $this->release(30);
         });
+    }
+
+    public function failed(\Throwable $e): void
+    {
+        if ($this->retryDeadline === null) {
+            return;
+        }
+
+        try {
+            CallTranscription::where('xml_cdr_uuid', $this->xmlCdrUuid)
+                ->where('status', '!=', 'completed')
+                ->update([
+                'status' => 'failed',
+                'error_message' => 'Transcription failed after retries.',
+                'completed_at' => now(),
+                'response_payload' => ['category' => 'provider_error'],
+            ]);
+        } catch (\Throwable) {
+            report($e);
+        }
     }
 }
