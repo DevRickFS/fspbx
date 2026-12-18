@@ -88,6 +88,43 @@ class ExportCdrs implements ShouldQueue
     }
 
     /**
+     * Build one CSV row. Keep existing column names and order; new columns go last.
+     *
+     * @param  array|\ArrayAccess  $cdr
+     * @return array<string, string|null>
+     */
+    public static function buildRow($cdr): array
+    {
+        return [
+            'ID'                 => $cdr['xml_cdr_uuid'],
+            'Direction'          => $cdr['direction'],
+            'Caller ID Name'     => $cdr['caller_id_name'],
+            'Caller ID Number'   => $cdr['caller_id_number_formatted'],
+            'Dialed Number'      => $cdr['caller_destination_formatted'],
+            'Recipient'          => $cdr['destination_number_formatted'],
+            'Date'               => $cdr['start_date'],
+            'Time'               => $cdr['start_time'],
+            'Duration'           => $cdr['duration_formatted'],
+            'Status'             => $cdr['status'],
+            'Voicemail Message Left' => filter_var($cdr['voicemail_message'], FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false',
+            'No Attendant'       => self::booleanLabel($cdr['no_attendant'] ?? null),
+        ];
+    }
+
+    /**
+     * Normalize a Postgres boolean-ish value to the CSV true/false format.
+     */
+    private static function booleanLabel($value): string
+    {
+        // Postgres text/boolean casts and serialized payloads may arrive as 't'.
+        if (is_string($value) && strtolower(trim($value)) === 't') {
+            $value = true;
+        }
+
+        return filter_var($value, FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false';
+    }
+
+    /**
      * Execute the job.
      *
      * @return void
@@ -119,19 +156,7 @@ class ExportCdrs implements ShouldQueue
             $count = 0;
 
             foreach ($cdrs as $cdr) {
-                $writer->addRow([
-                    'ID'                 => $cdr['xml_cdr_uuid'],
-                    'Direction'          => $cdr['direction'],
-                    'Caller ID Name'     => $cdr['caller_id_name'],
-                    'Caller ID Number'   => $cdr['caller_id_number_formatted'],
-                    'Dialed Number'      => $cdr['caller_destination_formatted'],
-                    'Recipient'          => $cdr['destination_number_formatted'],
-                    'Date'               => $cdr['start_date'],
-                    'Time'               => $cdr['start_time'],
-                    'Duration'           => $cdr['duration_formatted'],
-                    'Status'             => $cdr['status'],
-                    'Voicemail Message Left' => filter_var($cdr['voicemail_message'], FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false',
-                ]);
+                $writer->addRow(self::buildRow($cdr));
 
                 // optional; not necessary for CLI workers
                 if (++$count % 1000 === 0) {
