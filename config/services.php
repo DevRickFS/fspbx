@@ -101,6 +101,15 @@ return [
         'no_speech_prob' => (float) env('GROQ_NO_SPEECH_PROB', 0.6),
         'min_avg_logprob' => (float) env('GROQ_MIN_AVG_LOGPROB', -1.0),
         'download_verify_ssl' => filter_var(env('GROQ_DOWNLOAD_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
+        'summary_model' => env('GROQ_SUMMARY_MODEL', 'openai/gpt-oss-20b'),
+        'summary_enabled' => filter_var(env('GROQ_SUMMARY_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'summary_max_chars' => (int) env('GROQ_SUMMARY_MAX_CHARS', 8000),
+        'summary_max_output_tokens' => (int) env('GROQ_SUMMARY_MAX_OUTPUT_TOKENS', 1200),
+        'summary_reasoning_effort' => env('GROQ_SUMMARY_REASONING_EFFORT', 'low'),
+        'summary_rpm' => (int) env('GROQ_SUMMARY_RPM', 3),
+        'summary_daily_max' => (int) env('GROQ_SUMMARY_DAILY_MAX', 80),
+        'summary_timeout' => (int) env('GROQ_SUMMARY_TIMEOUT', 30),
+        'summary_language' => env('GROQ_SUMMARY_LANGUAGE', 'Brazilian Portuguese'),
     ],
 
     'keygen' => [

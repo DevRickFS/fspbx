@@ -2,6 +2,8 @@
 
 namespace App\Jobs;
 
+use Carbon\Carbon;
+use Throwable;
 use Illuminate\Support\Str;
 use Illuminate\Bus\Queueable;
 use App\Models\CallTranscription;
@@ -9,6 +11,9 @@ use Illuminate\Support\Facades\Redis;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Queue\InteractsWithQueue;
 use App\Jobs\FetchTranscriptionSummary;
+use App\Services\CallTranscription\GroqSummaryService;
+use App\Services\CallTranscription\GroqSummaryLimiter;
+use App\Services\CallTranscription\GroqRateLimitedException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 
@@ -20,11 +25,41 @@ class SummarizeCallTranscription implements ShouldQueue
     public $backoff = [10, 30, 60, 120];
     public $timeout = 300;
     public $maxExceptions = 3;
+    public ?int $retryDeadline = null;
 
-    public function __construct(public string $uuid) {}
+    public function __construct(public string $uuid)
+    {
+        try {
+            $row = CallTranscription::find($uuid);
+
+            if ($row && $row->provider_key === 'groq' && config('services.groq.summary_enabled')) {
+                $this->timeout = 80;
+                $this->retryDeadline = now()->addHours(2)->getTimestamp();
+            }
+        } catch (Throwable) {
+            // Keep the default timeout/retry settings when the row cannot be loaded.
+        }
+    }
+
+    public function retryUntil(): ?\DateTimeInterface
+    {
+        if ($this->retryDeadline === null) {
+            return null;
+        }
+
+        return Carbon::createFromTimestamp($this->retryDeadline);
+    }
 
     public function handle(): void
     {
+        $row = CallTranscription::find($this->uuid);
+        if (!$row) return;
+
+        if ($row->provider_key === 'groq' && config('services.groq.summary_enabled')) {
+            $this->handleGroq($row);
+            return;
+        }
+
         // Allow only 2 tasks every 1 second
         Redis::throttle('summaries')->allow(2)->every(1)->then(function () {
 
@@ -84,6 +119,61 @@ class SummarizeCallTranscription implements ShouldQueue
         });
     }
 
+    private function handleGroq(CallTranscription $row): void
+    {
+        if ($row->summary_status === 'completed') {
+            return;
+        }
+
+        if ($row->summary_status !== 'pending') {
+            $row->update([
+                'summary_status' => 'pending',
+                'summary_error' => null,
+            ]);
+        }
+
+        $full = (array) $row->result_payload;
+        $utterances = (array) data_get($full, 'utterances', []);
+
+        $service = $this->makeGroqSummaryService();
+
+        try {
+            $result = $service->summarize($utterances);
+        } catch (GroqRateLimitedException $e) {
+            $this->release($e->retryAfterSeconds);
+            return;
+        }
+
+        if (($result['status'] ?? null) === 'completed') {
+            $row->update([
+                'summary_status' => 'completed',
+                'summary_error' => null,
+                'summary_payload' => $result['payload'] ?? null,
+                'summary_completed_at' => now(),
+                'summary_external_id' => null,
+            ]);
+
+            $fresh = $row->fresh();
+            if ($fresh) {
+                app(\App\Services\CallTranscription\CallTranscriptionService::class)
+                    ->dispatchTranscriptionEmailIfEnabled($fresh);
+            }
+
+            return;
+        }
+
+        $error = '[' . ($result['reason'] ?? 'failed') . '] ' . ($result['message'] ?? 'Summary failed.');
+
+        $row->update([
+            'summary_status' => 'failed',
+            'summary_error' => Str::limit($error, 1000),
+        ]);
+    }
+
+    protected function makeGroqSummaryService(): GroqSummaryService
+    {
+        return new GroqSummaryService((array) config('services.groq'), new GroqSummaryLimiter());
+    }
 
     public function failed(\Throwable $e): void
     {
@@ -92,6 +182,10 @@ class SummarizeCallTranscription implements ShouldQueue
             if (!$row) {
                 // Nothing to update; still log for visibility
                 report($e);
+                return;
+            }
+
+            if ($row->summary_status === 'completed') {
                 return;
             }
 
