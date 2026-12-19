@@ -18,6 +18,7 @@ class GroqSummaryService
     private int $maxOutputTokens;
     private string $reasoningEffort;
     private int $summaryRpm;
+    private string $summaryLanguage;
 
     /** @var callable */
     private $throttle;
@@ -40,6 +41,7 @@ class GroqSummaryService
         $this->maxOutputTokens = max(1, (int) ($conn['summary_max_output_tokens'] ?? 1024));
         $this->reasoningEffort = trim((string) ($conn['summary_reasoning_effort'] ?? ''));
         $this->summaryRpm = max(1, (int) ($conn['summary_rpm'] ?? 20));
+        $this->summaryLanguage = $this->sanitizeLanguage($conn['summary_language'] ?? null);
 
         $summaryRpm = $this->summaryRpm;
         $this->throttle = $throttle !== null
@@ -221,7 +223,7 @@ class GroqSummaryService
             '- If you can guess the participants name, use that name in your responses.',
             '- If the name is unknown, use the guessed role instead (e.g., "Agent", "Customer").',
             '- Return ONLY valid JSON matching the schema below—no prose.',
-            '- Write every text field in the same language as the transcript.',
+            '- Write ALL text values (summary, key_points, decisions_made, action_items descriptions, follow_up_risks, compliance_flags, next_best_step) in ' . $this->summaryLanguage . ', even though these instructions are in English. Write every text field in the same language as the transcript: ' . $this->summaryLanguage . '.',
             '',
             'Output JSON schema:',
             '{',
@@ -240,7 +242,19 @@ class GroqSummaryService
             '  "next_best_step": "string",',
             '  "confidence": 0.0',
             '}',
+            'Reminder: respond in ' . $this->summaryLanguage . '. Keep JSON keys and enum values in English.',
         ]);
+    }
+
+    private function sanitizeLanguage(mixed $value): string
+    {
+        $language = is_string($value) ? $value : '';
+        $language = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $language) ?? '';
+        $language = trim($language);
+        $language = mb_substr($language, 0, 40, 'UTF-8');
+        $language = trim($language);
+
+        return $language === '' ? 'Brazilian Portuguese' : $language;
     }
 
     /**

@@ -109,6 +109,7 @@ return [
         'summary_rpm' => (int) env('GROQ_SUMMARY_RPM', 3),
         'summary_daily_max' => (int) env('GROQ_SUMMARY_DAILY_MAX', 80),
         'summary_timeout' => (int) env('GROQ_SUMMARY_TIMEOUT', 30),
+        'summary_language' => env('GROQ_SUMMARY_LANGUAGE', 'Brazilian Portuguese'),
     ],
 
     'keygen' => [
